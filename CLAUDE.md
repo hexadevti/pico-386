@@ -65,6 +65,11 @@ started from on 2026-10-18, and **emu16** and **emu8**.
     a hang at "Startup Sound". `SET BLASTER=A220 I5 D1 H5 P330 T6` is now in
     `freedos-hdd-32mb.img`'s FDAUTO.BAT (it had no T6, which also worked) and in the AUTOEXEC.BAT of
     the local MS-DOS images and the device's DOSHDD. With it, FastDoom has sound on the desktop and the device.
+  - **Zone 66 (2026-12-03, a user's report):** hung after its intro (Esc or the last story page)
+    on the SB16's DSP busy bit (THIRD_PARTY.md). Fixed and tested on the desktop with `z66.ini`
+    (local): C: = `z66c.img`, a copy of `msdos5-hdd-32mb.img` with CONFIG.SYS and AUTOEXEC.BAT
+    renamed (it refuses HIMEM: it runs DOS in V86 under its own monitor), D: = `games/zone66`.
+    Its `INT 0FDh` calls #GP past its 49-entry IDT on every tick; that is how it works, not a bug.
   - **SimCity Classic (2026-11-13):** the startup `simcity.ini` ("SimCity") has C: = MS-DOS 5.0
     (`msdos5-hdd-32mb.img`) and D: = `games/simcity.zip` (`/pico-386/simcity.zip` on the RP2350's
     card, which has no `games`). DOS-128 left 23 KB too little conventional memory. The game's

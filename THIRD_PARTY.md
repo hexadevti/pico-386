@@ -118,6 +118,11 @@ Changes, all made on 2026-10-18 and all marked `pico-386` or `TINY386_PICO` in t
   it holds the last value instead of dropping to silence, and counts it in `sb16_starved`.
   The held value fades to 0 (x1023/1024 a sample, about 23 ms; 2026-11-13): SimCity Classic's
   sound effects ended near the bottom of the range, and the hold kept the output at -29000 of DC.
+  The DSP's write status (22Ch, `dsp_read`) now sets its busy bit on 8 reads in 16, as DOSBox
+  does (2026-12-03); upstream always read 0. A real DSP's bit flips by itself, and Zone 66 stops
+  its sound by waiting for one read with the bit set and then one with it clear, so it hung
+  forever after its intro (Esc, or the end of the story). The counter is a static, not in
+  `SB16State`, so snapshots keep their size.
 - **The timer (2026-11-02).** Prince of Persia's 240 Hz music timer dragged and sped up on the
   RP2350. Only 140-160 IRQ0s a second got through there, and 15% of those were lost.
   - **`pc.c`:** `pc_step` calls `i8254_update_irq` every `PC_TIMER_STEP` (256) instructions
