@@ -1030,7 +1030,15 @@ uint32_t sb16_dsp_read(void *opaque, uint32_t nport)
         break;
 
     case 0x0c:                  /* 0 can write */
-        retval = s->can_write ? 0 : 0x80;
+        /* pico-386: a real DSP's busy bit flips on its own all the
+           time. Zone 66 stops its sound by waiting for a read with
+           the bit set, then one with it clear, and hung forever on a
+           bit that was always clear. Set it on 8 reads in 16, as
+           DOSBox does. Not in SB16State, so snapshots keep their size. */
+        {
+            static unsigned busy_reads;
+            retval = s->can_write && !(++busy_reads & 8) ? 0 : 0x80;
+        }
         break;
 
     case 0x0d:                  /* timer interrupt clear */
