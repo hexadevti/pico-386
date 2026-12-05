@@ -357,6 +357,28 @@ started from on 2026-10-18, and **emu16** and **emu8**.
     nothing changes. The log shows `rp2350.ini: ...` and the MHz and mV in use. Compiled, but not
     yet run on a device: the PicoCalc was offline. Another user reported freezes from LyraCalc's
     keyboard firmware, which went away with ClockworkPi's official 1.7.
+  - **Pimoroni Pico LiPo 2 (2026-12-05, the user asked; RP2350B, 16 MB flash, 8 MB PSRAM on QMI
+    CS1 = GPIO 47):** the same firmware as the Pico 2. `qmiInit` (psram_rp2350.cpp) probes CS1 on
+    any RP2350B (`sysinfo package_sel` 0), from RAM with the other core idle: read ID, KGD 5Dh, then
+    QPI (0xEB/0x38) and the M1 timing; the window is the uncached alias (0x15000000, out of the
+    16 KB XIP cache), a swap's write-back by DMA, the divider the fastest of 4 that passes the test.
+    Otherwise, or if it fails, the mainboard's PIO chip as before. The pager is unchanged (the user
+    chose that over a P4-style direct map); only faults get cheaper. `applyTune` calls
+    `rp2350PsramRetime` after an overclock; `psram_div`/`psram_quad` apply only to the mainboard's
+    chip. A first try built with arduino-pico's `pimoroni_pico_plus_2` board (it brings the PSRAM
+    up before setup() and writes to the window) froze the LiPo 2 before our first log line. Look
+    for `psram: ... on the module` or `psram: none on the module (CS1 KGD ..)` in the log, then
+    `prof` in FastDoom.
+    The LiPo 2 also froze at the build's `freq=300` itself (arduino-pico sets it in main() at 1.10 V);
+    a `freq=150` build ran. So since 2026-12-05 every RP2350 build is `freq=150`, and `applyTune`
+    raises it to 300 MHz by default (1.20 V unless `vreg` says otherwise; `mhz` still overrides).
+    The log shows `clock: vreg 1200 mV` (it was `rp2350.ini: ...`).
+    **Works on the LiPo 2 (2026-12-05):** `psram: 8192 KB on the module (QMI CS1), SCK 100000 kHz`.
+    FastDoom: 1.2-1.3 MIPS at 300 MHz (the Pico 2 1.0-1.1), and 1.4-1.5 at 360 MHz/1.30 V (the
+    user's rp2350.ini now). `prof` at 300: page reads (`word_aligned`, the memcpy from the window)
+    about 7% plus `pm_fault` 1% (21% on the mainboard's chip); the interpreter about 75%. At
+    400 MHz/1.30 V this chip hard-faults right after start (pc 0x2 in `xTaskIncrementTick`), where
+    the Pico 2 ran 400 for minutes: a weaker chip, not the code.
   - Test it on the desktop with the `build-lowmem` CMake dir (`-DEMU_LOWMEM=ON`), which simulates
     the PSRAM. Prince of Persia and MS-DOS 6 run there.
   - `psram_rp2350.cpp` drives the PSRAM from pio1 (CS 20, SCK 21, SIO0-3 on GP2-5). Since
@@ -719,7 +741,8 @@ arduino-cli compile --fqbn esp32:esp32:esp32p4:PSRAM=enabled,FlashSize=16M,ChipV
 - `compiler.cpp.extra_flags` doesn't reach the C files; `tiny386_port.h` must not depend on it.
 
 **RP2350.** Use the VS Code task **RP2350: Build** / **RP2350: Build & Upload** (COM7). They use
-arduino-pico 6.1.1 from the default arduino-cli data dir, with `arch=arm,os=freertos,freq=300`, and
+arduino-pico 6.1.1 from the default arduino-cli data dir, with `arch=arm,os=freertos,freq=150` (hal_init
+raises it to 300 MHz at 1.20 V, see `rp2350.ini` above), and
 write `build-rp2350/pico386.ino.uf2`. The board flag and the `include/` path must reach both the C
 and the C++ flags.
 

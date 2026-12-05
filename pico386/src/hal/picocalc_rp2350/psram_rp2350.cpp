@@ -20,6 +20,15 @@
 //
 // The clock divider and the number of wait clocks are found at start-up: a pattern is written and
 // read back with each setting until one matches. The serial log names the one that won.
+//
+// A module with its own PSRAM on the QMI's second chip select (the Pimoroni Pico LiPo 2: RP2350B,
+// 8 MB on GPIO 47; probed at start on any RP2350B, the same firmware as the Pico 2's) takes the
+// mainboard's place, 2026-12-05: the same
+// hal_psram_* calls, but plain copies through the memory-mapped window, the QMI at up to 109 MHz
+// against the PIO's 50. The uncached alias keeps those copies out of the 16 KB XIP cache, which
+// holds the interpreter's cold half and the rest of the code in flash. With the QMI's chip
+// select held between sequential words (COOLDOWN), a page streams like one burst. The mainboard's
+// chip is then left alone; without a module chip (or if it fails the test) nothing changes.
 #include "../../../board.h"
 
 #if defined(BOARD_PICOCALC_RP2350)
@@ -286,6 +295,195 @@ static void rawRead(uint32_t a, uint8_t *dst, size_t n) {
   }
 }
 
+// ---- a PSRAM chip on the module, on the QMI's second chip select ------------------------------
+// Probed by us, not by arduino-pico: its Pico Plus 2 board brings the chip up before setup() and
+// then writes to the window, and on the user's LiPo 2 that froze the board before the first log
+// line (2026-12-05). Here nothing touches the window until the chip has answered its ID read, and
+// a chip that fails the test leaves the mainboard's PSRAM in use.
+#include <hardware/regs/addressmap.h>
+#include <hardware/structs/qmi.h>
+#include <hardware/structs/xip_ctrl.h>
+#include <hardware/structs/sysinfo.h>
+#include <hardware/structs/iobank0.h>
+#include <hardware/structs/padsbank0.h>
+#include <hardware/sync.h>
+
+#define QMI_CS1_PIN    47u               // RP2350B only (the Pimoroni Pico LiPo 2, Pico Plus 2)
+#define QMI_PSRAM_HZ   109000000u        // APS6404L at 3.3 V, the figure arduino-pico uses
+
+static uint8_t *s_qmi = nullptr;         // the uncached window; null: the module has none in use
+static int      s_qdma = -1;             // write-backs behind a swap
+static bool     s_qBusy = false;
+static uint32_t s_qbuf[1024 / 4];        // the page a swap is still writing
+static uint32_t s_qDiv = 0;              // the QMI's clock divider in use
+
+static inline void qIdle() {
+  if (s_qBusy) { dma_channel_wait_for_finish_blocking(s_qdma); s_qBusy = false; }
+}
+
+static void qStartWrite(uint32_t a, uint32_t n) {
+  dma_channel_config c = dma_channel_get_default_config(s_qdma);
+  channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+  channel_config_set_read_increment(&c, true);
+  channel_config_set_write_increment(&c, true);
+  dma_channel_configure(s_qdma, &c, s_qmi + a, s_qbuf, n / 4, true);
+  s_qBusy = true;
+}
+
+// One byte each way in direct mode: width 0 = single, 2 = quad.
+static uint8_t __no_inline_not_in_flash_func(qXfer)(uint8_t b, uint32_t quad) {
+  qmi_hw->direct_tx = (quad ? QMI_DIRECT_TX_OE_BITS | (QMI_DIRECT_TX_IWIDTH_VALUE_Q << QMI_DIRECT_TX_IWIDTH_LSB) : 0) | b;
+  while (!(qmi_hw->direct_csr & QMI_DIRECT_CSR_TXEMPTY_BITS)) {}
+  while (qmi_hw->direct_csr & QMI_DIRECT_CSR_BUSY_BITS) {}
+  return (uint8_t)qmi_hw->direct_rx;
+}
+
+static void __no_inline_not_in_flash_func(qCmd)(uint8_t cmd, uint32_t quad) {
+  hw_set_bits(&qmi_hw->direct_csr, QMI_DIRECT_CSR_ASSERT_CS1N_BITS);
+  qXfer(cmd, quad);
+  hw_clear_bits(&qmi_hw->direct_csr, QMI_DIRECT_CSR_ASSERT_CS1N_BITS);
+}
+
+// The M1 timing for a divider: CS held at most 8 us (tCEM, in units of 64 clk_sys), at least 18 ns
+// between selects, and the chip held selected across sequential words (COOLDOWN) up to its 1 KB page.
+static uint32_t qTiming(uint32_t sysHz, uint32_t div) {
+  const uint64_t periodFs = 1000000000000000ull / sysHz;
+  const uint32_t maxSel = (uint32_t)(125000000ull / periodFs);
+  int32_t minDesel = (int32_t)((18000000ull + periodFs - 1) / periodFs) - (int32_t)((div + 1) / 2);
+  if (minDesel < 0) minDesel = 0;
+  const uint32_t rxDelay = div + (sysHz / div > 100000000u ? 1 : 0);
+  return 1u << QMI_M1_TIMING_COOLDOWN_LSB |
+         QMI_M1_TIMING_PAGEBREAK_VALUE_1024 << QMI_M1_TIMING_PAGEBREAK_LSB |
+         (maxSel > 63 ? 63 : maxSel) << QMI_M1_TIMING_MAX_SELECT_LSB |
+         (uint32_t)(minDesel > 15 ? 15 : minDesel) << QMI_M1_TIMING_MIN_DESELECT_LSB |
+         (rxDelay > 7 ? 7 : rxDelay) << QMI_M1_TIMING_RXDELAY_LSB |
+         div << QMI_M1_TIMING_CLKDIV_LSB;
+}
+
+// Runs from RAM with interrupts off and the other core idle: direct mode stops all XIP, flash too.
+// Returns the chip's size in bytes, 0 when nothing answered on CS1.
+static uint32_t __no_inline_not_in_flash_func(qProbe)(uint32_t timing, uint8_t *kgdOut) {
+  qmi_hw->direct_csr = 30u << QMI_DIRECT_CSR_CLKDIV_LSB | QMI_DIRECT_CSR_EN_BITS;
+  while (qmi_hw->direct_csr & QMI_DIRECT_CSR_BUSY_BITS) {}
+  qCmd(0xF5, 1);                          // leave QPI, if a warm reboot left it there
+  hw_set_bits(&qmi_hw->direct_csr, QMI_DIRECT_CSR_ASSERT_CS1N_BITS);
+  uint8_t kgd = 0, eid = 0;
+  for (int i = 0; i < 7; i++) {           // read ID: command, 3 address bytes, MF, KGD, EID
+    const uint8_t r = qXfer(i ? 0xFF : 0x9F, 0);
+    if (i == 5) kgd = r;
+    if (i == 6) eid = r;
+  }
+  hw_clear_bits(&qmi_hw->direct_csr, QMI_DIRECT_CSR_ASSERT_CS1N_BITS);
+  *kgdOut = kgd;
+  uint32_t size = 0;
+  if (kgd == 0x5D) {
+    const uint32_t id = eid >> 5;
+    size = (eid == 0x26 || id == 2) ? 8u << 20 : id == 1 ? 4u << 20 : 2u << 20;
+    qCmd(0x66, 0);                        // reset enable, reset, then quad mode
+    qCmd(0x99, 0);
+    for (volatile int i = 0; i < 2000; i++) {}
+    qCmd(0x35, 0);
+    qmi_hw->m[1].timing = timing;
+    qmi_hw->m[1].rfmt = QMI_M0_RFMT_PREFIX_WIDTH_VALUE_Q << QMI_M0_RFMT_PREFIX_WIDTH_LSB |
+                        QMI_M0_RFMT_ADDR_WIDTH_VALUE_Q << QMI_M0_RFMT_ADDR_WIDTH_LSB |
+                        QMI_M0_RFMT_SUFFIX_WIDTH_VALUE_Q << QMI_M0_RFMT_SUFFIX_WIDTH_LSB |
+                        QMI_M0_RFMT_DUMMY_WIDTH_VALUE_Q << QMI_M0_RFMT_DUMMY_WIDTH_LSB |
+                        QMI_M0_RFMT_DATA_WIDTH_VALUE_Q << QMI_M0_RFMT_DATA_WIDTH_LSB |
+                        QMI_M0_RFMT_PREFIX_LEN_VALUE_8 << QMI_M0_RFMT_PREFIX_LEN_LSB |
+                        6u << QMI_M0_RFMT_DUMMY_LEN_LSB;   // 6 x 4 = 24 dummy bits for 0xEB
+    qmi_hw->m[1].rcmd = 0xEB;
+    qmi_hw->m[1].wfmt = QMI_M0_WFMT_PREFIX_WIDTH_VALUE_Q << QMI_M0_WFMT_PREFIX_WIDTH_LSB |
+                        QMI_M0_WFMT_ADDR_WIDTH_VALUE_Q << QMI_M0_WFMT_ADDR_WIDTH_LSB |
+                        QMI_M0_WFMT_SUFFIX_WIDTH_VALUE_Q << QMI_M0_WFMT_SUFFIX_WIDTH_LSB |
+                        QMI_M0_WFMT_DUMMY_WIDTH_VALUE_Q << QMI_M0_WFMT_DUMMY_WIDTH_LSB |
+                        QMI_M0_WFMT_DATA_WIDTH_VALUE_Q << QMI_M0_WFMT_DATA_WIDTH_LSB |
+                        QMI_M0_WFMT_PREFIX_LEN_VALUE_8 << QMI_M0_WFMT_PREFIX_LEN_LSB;
+    qmi_hw->m[1].wcmd = 0x38;
+  }
+  qmi_hw->direct_csr = 0;
+  if (size) hw_set_bits(&xip_ctrl_hw->ctrl, XIP_CTRL_WRITABLE_M1_BITS);
+  return size;
+}
+
+static void __no_inline_not_in_flash_func(qSetTiming)(uint32_t timing) {
+  qmi_hw->m[1].timing = timing;
+  volatile uint8_t *x = (volatile uint8_t *)XIP_NOCACHE_NOALLOC_BASE + (1u << 24);
+  (void)*x;                               // the new timing takes effect after an access
+  __asm volatile("dsb" ::: "memory");
+}
+
+// The pattern of selfTest at three places, through the plain copies and through a swap's DMA.
+static bool qTest() {
+  uint32_t *w = s_qbuf, r[64];            // the pattern sits where a swap's DMA reads from
+  const uint32_t at[] = { 0, (uint32_t)(s_size / 2 - 128), (uint32_t)(s_size - sizeof r) };
+  for (unsigned k = 0; k < 3; k++) {
+    uint32_t x = 0x9E3779B9u * (k + 1);
+    for (int i = 0; i < 64; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; w[i] = x; }
+    if (k == 1) {                         // DMA out, then read back
+      qStartWrite(at[k], sizeof r);
+      qIdle();
+    } else {
+      memcpy(s_qmi + at[k], w, sizeof r);
+    }
+    memset(r, 0, sizeof r);
+    memcpy(r, s_qmi + at[k], sizeof r);
+    if (memcmp(w, r, sizeof r)) return false;
+  }
+  return true;
+}
+
+static bool qmiInit() {
+  if (sysinfo_hw->package_sel & 1) return false;   // RP2350A (a plain Pico 2): no GPIO 47
+  // GPIO 47 to XIP_CS1 (function 9), straight through the registers: the SDK's GPIO calls are
+  // built for the RP2350A's 30 pins here.
+  hw_write_masked((io_rw_32 *)(PADS_BANK0_BASE + 4 + 4 * QMI_CS1_PIN), PADS_BANK0_GPIO0_IE_BITS,
+                  PADS_BANK0_GPIO0_IE_BITS | PADS_BANK0_GPIO0_OD_BITS | PADS_BANK0_GPIO0_ISO_BITS);
+  *(io_rw_32 *)(IO_BANK0_BASE + 8 * QMI_CS1_PIN + 4) = 9;
+  const uint32_t hz = clock_get_hz(clk_sys);
+  uint32_t div = (hz + QMI_PSRAM_HZ - 1) / QMI_PSRAM_HZ;
+  if (div < 2) div = 2;
+  uint8_t kgd = 0;
+  rp2040.idleOtherCore();
+  uint32_t ints = save_and_disable_interrupts();
+  const uint32_t size = qProbe(qTiming(hz, div), &kgd);
+  restore_interrupts(ints);
+  rp2040.resumeOtherCore();
+  if (!size) {
+    hal_log("psram: none on the module (CS1 KGD %02X), using the mainboard's", kgd);
+    return false;
+  }
+  s_qmi = (uint8_t *)XIP_NOCACHE_NOALLOC_BASE + (1u << 24);   // CS1's window, uncached
+  s_size = size;
+  s_qdma = dma_claim_unused_channel(true);
+  // The fastest divider that passes, from the chip's rated clock down.
+  for (uint32_t d = div; d <= div + 3; d++) {
+    qSetTiming(qTiming(hz, d));
+    if (qTest()) {
+      s_qDiv = d;
+      hal_log("psram: %u KB on the module (QMI CS1), SCK %u kHz", (unsigned)(size >> 10),
+              (unsigned)(hz / d / 1000));
+      return true;
+    }
+  }
+  hal_log("psram: the module's %u KB failed its test, using the mainboard's", (unsigned)(size >> 10));
+  dma_channel_unclaim(s_qdma);
+  s_qdma = -1;
+  s_qmi = nullptr;
+  s_size = 0;
+  return false;
+}
+
+// The QMI's timing follows clk_sys: called by applyTune after a clock change, with the other core
+// idle and interrupts off. The divider keeps the SCK the test passed at, or below it.
+void rp2350PsramRetime() {
+  if (!s_qmi) return;
+  const uint32_t hz = clock_get_hz(clk_sys);
+  uint32_t div = (hz + QMI_PSRAM_HZ - 1) / QMI_PSRAM_HZ;
+  if (div < s_qDiv) div = s_qDiv;
+  if (div < 2) div = 2;
+  qSetTiming(qTiming(hz, div));
+}
+
 extern "C" size_t hal_psram_size(void) { return s_size; }
 
 // The bursts move whole words by DMA. The pager and the park area are word-aligned, but the
@@ -295,6 +493,7 @@ static uint32_t s_bounce[16];
 
 extern "C" void hal_psram_read(uint32_t a, void *dst, size_t n) {
   if (!s_size || a + n > s_size) { hal_log("psram: bad read %lx+%u", (unsigned long)a, (unsigned)n); return; }
+  if (s_qmi) { qIdle(); memcpy(dst, s_qmi + a, n); return; }
   if (!((a | n | (uintptr_t)dst) & 3)) { rawRead(a, (uint8_t *)dst, n); return; }
   uint8_t *d = (uint8_t *)dst;
   while (n) {
@@ -307,6 +506,7 @@ extern "C" void hal_psram_read(uint32_t a, void *dst, size_t n) {
 
 extern "C" void hal_psram_write(uint32_t a, const void *src, size_t n) {
   if (!s_size || a + n > s_size) { hal_log("psram: bad write %lx+%u", (unsigned long)a, (unsigned)n); return; }
+  if (s_qmi) { qIdle(); memcpy(s_qmi + a, src, n); return; }
   if (!((a | n | (uintptr_t)src) & 3)) { rawWrite(a, (const uint8_t *)src, n); return; }
   const uint8_t *p = (const uint8_t *)src;
   while (n) {
@@ -323,6 +523,19 @@ extern "C" void hal_psram_swap(uint32_t wr, uint32_t rd, void *buf, size_t n) {
   if (!s_size || wr + n > s_size || ((wr | n | (uintptr_t)buf) & 3)) {
     hal_psram_write(wr, buf, n);
     if (rd != HAL_PSRAM_NONE) hal_psram_read(rd, buf, n);
+    return;
+  }
+  // The page goes out from a copy, after the read, so the guest runs on while the DMA writes it.
+  if (s_qmi) {
+    qIdle();
+    if (n > sizeof s_qbuf || (rd != HAL_PSRAM_NONE && rd + n > s_size)) {
+      memcpy(s_qmi + wr, buf, n);
+      if (rd != HAL_PSRAM_NONE) hal_psram_read(rd, buf, n);
+      return;
+    }
+    memcpy(s_qbuf, buf, n);
+    if (rd != HAL_PSRAM_NONE) memcpy(buf, s_qmi + rd, n);
+    qStartWrite(wr, (uint32_t)n);
     return;
   }
   txIdle();
@@ -392,6 +605,7 @@ static void pioPins(bool quad) {
 }
 
 void rp2350PsramInit() {
+  if (qmiInit()) return;
   bbInit();
   // A warm reboot (to the loader and back) can find the chip still in QPI mode: reset it in quad
   // first, which SPI mode ignores, then in SPI.

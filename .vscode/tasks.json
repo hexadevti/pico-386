@@ -67,8 +67,9 @@
       // default arduino-cli data directory (the same core as emu8's PicoCalc build).
       //   arch=arm      FreeRTOS SMP does not work in RISC-V mode.
       //   os=freertos   the HAL is built on tasks, semaphores and core affinity.
-      //   freq=300      the interpreter is CPU-bound (250 gave CheckIt 3.15x PC-XT). The panel's
-      //                 SPI drops to clk_peri/6 = 50 MHz (62.5 MHz at 250).
+      //   freq=150      the stock clock; hal_init raises it to 300 MHz (rp2350.ini's default) after
+      //                 the core voltage (system_rp2350.cpp applyTune). arduino-pico's freq=300 set it in
+      //                 main() at 1.10 V, which froze a Pico LiPo 2 before its first log line.
       // The -I puts src/hal/picocalc_rp2350/include first, for its <dirent.h>; the C files get
       // the board flag too. Output goes to build-rp2350/pico386.ino.uf2.
       "label": "RP2350: Build",
@@ -77,7 +78,7 @@
       "args": [
         "compile",
         "--fqbn",
-        "rp2040:rp2040:rpipico2:arch=arm,os=freertos,freq=300,flash=4194304_65536,usbstack=picosdk,opt=Optimize2,exceptions=Enabled",
+        "rp2040:rp2040:rpipico2:arch=arm,os=freertos,freq=150,flash=4194304_65536,usbstack=picosdk,opt=Optimize2,exceptions=Enabled",
         "--build-property",
         "compiler.cpp.extra_flags=-DBOARD_PICOCALC_RP2350 -I{build.source.path}/src/hal/picocalc_rp2350/include",
         "--build-property",
@@ -99,7 +100,7 @@
         "-p",
         "COM7",
         "--fqbn",
-        "rp2040:rp2040:rpipico2:arch=arm,os=freertos,freq=300,flash=4194304_65536,usbstack=picosdk,opt=Optimize2,exceptions=Enabled",
+        "rp2040:rp2040:rpipico2:arch=arm,os=freertos,freq=150,flash=4194304_65536,usbstack=picosdk,opt=Optimize2,exceptions=Enabled",
         "--input-dir",
         "${workspaceFolder}/build-rp2350",
         "${workspaceFolder}/pico386"

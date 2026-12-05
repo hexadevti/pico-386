@@ -28,6 +28,7 @@ bool picocalcWaitForMainboard();   // input_rp2350.cpp
 void rp2350InputInit();            // input_rp2350.cpp
 void rp2350DisplayInit();          // display_rp2350.cpp
 void rp2350PsramInit();            // psram_rp2350.cpp
+void rp2350PsramRetime();          // psram_rp2350.cpp
 void rp2350DiagReport();           // diag_rp2350.cpp
 void rp2350DiagStart();            // diag_rp2350.cpp
 
@@ -215,14 +216,17 @@ static void sdInit() {
 }
 
 // ---- rp2350.ini: clock, core voltage and PSRAM speed, for boards that need them ----------------
-// Every Pico 2 runs at 300 MHz (the build's freq=300), and arduino-pico leaves the RP2350's core
-// at its power-on 1.10 V (it raises it only on the RP2040). Ours copes; a user's AliExpress RP2350
-// froze within seconds of boot (2026-11-10). So an optional /pico-386/rp2350.ini can set
+// The build runs at the RP2350's stock 150 MHz (freq=150), and this raises it to 300 MHz: the core
+// voltage first, then the flash's divider, then the clock. Until 2026-12-05 the build itself asked
+// for 300 (freq=300), which arduino-pico sets in main() before any of our code, at the power-on
+// 1.10 V (it raises the voltage only on the RP2040): a Pimoroni Pico LiPo 2 froze there before its
+// first log line, and a user's AliExpress RP2350 froze within seconds (2026-11-10). An optional
+// /pico-386/rp2350.ini can set
 //   mhz       = 250    clk_sys, 100-400 (default 300; above it is an overclock)
-//   vreg      = 1.20   the core's volts, 1.10-1.30 (default: left at 1.10)
+//   vreg      = 1.20   the core's volts, 1.10-1.30 (default 1.20 above 150 MHz, else left at 1.10)
 //   psram_div = 3      the fastest PSRAM clock divider tried, 2-10 (default 2: SCK = clk_sys / 4)
 //   psram_quad = 0     keep the PSRAM in plain SPI (default 1: quad when its self-test passes)
-// Without the file nothing changes. It is read before anything but the serial ports depends on the
+// Without the file the defaults apply. It is read before anything but the serial ports depends on the
 // clock (the panel, the SD's SPI, the PSRAM's PIO, the audio PWM are set up after it).
 uint8_t g_psramMinDiv = 2;                 // psram_rp2350.cpp
 uint8_t g_psramQuad = 1;                   // psram_rp2350.cpp
@@ -299,8 +303,10 @@ static void applyTune() {
   int vsel = -1;
   if (t.mv >= 1100 && t.mv <= 1300) vsel = VREG_VOLTAGE_1_10 + (t.mv - 1100 + 25) / 50;
   else if (t.mv) o += snprintf(o, end - o, " vreg %d mV ignored (1.10-1.30)", t.mv);
-  const uint32_t khz = (t.mhz >= 100 && t.mhz <= 400) ? (uint32_t)t.mhz * 1000 : 0;
+  uint32_t khz = (t.mhz >= 100 && t.mhz <= 400) ? (uint32_t)t.mhz * 1000 : 0;
   if (t.mhz && !khz) o += snprintf(o, end - o, " mhz %d ignored (100-400)", t.mhz);
+  if (!khz) khz = 300000;
+  if (vsel < 0 && !t.mv && khz > 150000) vsel = VREG_VOLTAGE_1_20;
   if (vsel < 0 && (!khz || khz * 1000 == clock_get_hz(clk_sys))) return;
 
   // Raise the voltage before a faster clock; lower clocks are safe at any voltage, so it goes after.
@@ -317,6 +323,7 @@ static void applyTune() {
     const bool ok = set_sys_clock_khz(khz, false);
     if (ok && div < oldDiv) setFlashDiv(div);
     if (!ok && div > oldDiv) setFlashDiv(oldDiv);
+    if (ok) rp2350PsramRetime();             // a module PSRAM's divider (Pico LiPo 2)
     interrupts();
     rp2040.resumeOtherCore();
     if (!ok) o += snprintf(o, end - o, " %lu MHz not reachable", (unsigned long)(khz / 1000));
@@ -348,7 +355,7 @@ void hal_init() {
   jobInit();
   const bool board = picocalcWaitForMainboard();
   if (board) applyTune();
-  if (s_tuneLog[0]) hal_log("rp2350.ini:%s", s_tuneLog);
+  if (s_tuneLog[0]) hal_log("clock:%s", s_tuneLog);
   rp2350PsramInit();
   rp2350DisplayInit();
   if (board) sdInit();
