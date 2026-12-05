@@ -5,6 +5,8 @@ the PC speaker, on the PicoCalc's own screen and keyboard. It runs on two module
 
 - a **Waveshare ESP32-P4-WIFI6**, the faster one, with up to 32 MB of guest RAM
 - a plain **Raspberry Pi Pico 2** (RP2350), with 4 MB of guest RAM paged from the mainboard's PSRAM
+- a **Pimoroni Pico LiPo 2** (RP2350B with 8 MB of PSRAM on the module), the same firmware as the
+  Pico 2: it finds the module's PSRAM by itself and pages from it, about 20% faster
 
 The same code also builds for the desktop (SDL2), for debugging. The emulator is
 [tiny386](https://github.com/hchunhui/tiny386). The menus and the hardware layer come from the
@@ -66,7 +68,7 @@ Download the files from the [releases page](https://github.com/hexadevti/pico-38
 | File | For |
 |---|---|
 | `pico-386-pml-vX.Y.Z.zip` | [PicoMultiLoader](https://github.com/hexadevti/PicoMultiLoader), both modules |
-| `pico-386-rp2350-vX.Y.Z.uf2` | a Pico 2 (RP2350) |
+| `pico-386-rp2350-vX.Y.Z.uf2` | a Pico 2 or a Pico LiPo 2 (RP2350) |
 | `pico-386-p4-vX.Y.Z.bin` | an ESP32-P4: the app alone, for a loader |
 | `pico-386-p4-merged-vX.Y.Z.bin` | an ESP32-P4: the whole flash image, for esptool |
 
@@ -303,23 +305,28 @@ relative to the card root. Our keys are under `[pico]`:
 
 ### If the Pico 2 freezes
 
-The RP2350 build runs the chip at 300 MHz, twice its rated clock, on its default core voltage.
-Most Pico 2 boards cope, but some RP2350 boards freeze at random within seconds. `pico-386/rp2350.ini`
+The RP2350 build starts the chip at its rated 150 MHz and then raises it to 300 MHz, twice that,
+at 1.20 V (the chip's default is 1.10 V). Most boards cope, but some RP2350 boards freeze at random
+within seconds. `pico-386/rp2350.ini`
 (read at power-on, ignored by the P4) has four settings, all commented out. Uncomment one at a time
 by removing the `;`:
 
-- `vreg = 1.20`: a little more core voltage (1.10-1.30), keeps the speed
+- `vreg = 1.30`: more core voltage (1.10-1.30), keeps the speed
 - `mhz = 250`: a lower clock (100-400), slower but steadier
-- `psram_div = 3`: a slower clock for the RAM chip (2-10)
-- `psram_quad = 0`: talk to the RAM chip over one data line instead of four (slower)
+- `psram_div = 3`: a slower clock for the mainboard's RAM chip (2-10)
+- `psram_quad = 0`: talk to the mainboard's RAM chip over one data line instead of four (slower)
+
+The last two have no effect on a Pico LiPo 2, which uses the RAM on the module.
 
 ### Overclocking the Pico 2
 
 `mhz` also goes above 300, with more voltage: `mhz = 360` with `vreg = 1.25`, or `mhz = 400` with
 `vreg = 1.30`. FastDoom runs about 10% faster at 360 and about 20% faster at 400 than at 300. Not
-every chip runs it: if the PicoCalc freezes or a game crashes, go back a step.
+every chip runs it: if the PicoCalc freezes or a game crashes, go back a step. A Pico LiPo 2 ran
+FastDoom at about 1.5 MIPS at 360 MHz and 1.30 V, but crashed at 400.
 
-The serial log on the USB-C port (115200 baud) shows what was applied (`rp2350.ini: ...`) and
+The serial log on the USB-C port (115200 baud) shows what was applied (`clock: ...`), the RAM in
+use (`psram: ...`) and
 the clock and voltage in use. Also make sure the keyboard runs ClockworkPi's official firmware
 (1.7). Custom keyboard firmware has caused freezes.
 
@@ -351,7 +358,7 @@ same Arduino-ESP32 3.x install as emu8, emu16 and pico-amiga (`~/.emu6502-p4`).
 
 **RP2350.** Run the task **RP2350: Build** or **RP2350: Build & Upload** (COM7). It uses
 [arduino-pico](https://github.com/earlephilhower/arduino-pico) 6.1.1 from the default
-arduino-cli folder, with FreeRTOS at 300 MHz, and writes `build-rp2350/pico386.ino.uf2`.
+arduino-cli folder, with FreeRTOS at 150 MHz (raised to 300 MHz at start), and writes `build-rp2350/pico386.ino.uf2`.
 
 **A release.** `tools/pml-app/package.ps1 -Version X.Y.Z` builds both firmwares and writes
 `build-pml/pico-386/` and the PicoMultiLoader zip. The zip also carries the SD card's data: every
