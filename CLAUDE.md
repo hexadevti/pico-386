@@ -764,7 +764,7 @@ its "by Hexadev" byline painted out), with "v" + the version drawn there as text
 after changing the PNG.
 The home menu's **About** (`aboutMenu` in pc_profiles.cpp, 2026-12-09) lists the version and the
 credits (README's and THIRD_PARTY.md's tables, plus the QEMU authors from the file headers); one row
-depends on the build (Arduino-ESP32, arduino-pico, SDL2 or Emscripten). Released as v1.0.0, when
+depends on the build (Arduino-ESP32, arduino-pico, SDL2 or Emscripten). Released as v0.4.0, when
 the loader's app name became Pico-386.
 The header lands at 0x10003124, behind arduino-pico's 12 KB OTA stub, and PicoMultiLoader's
 `read_binary_info` (rp2xxx/src/uf2_image.c) scans only 0x500 bytes from the image start, so its
