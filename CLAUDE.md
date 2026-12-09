@@ -625,6 +625,9 @@ started from on 2026-10-18, and **emu16** and **emu8**.
     soon as the choice is made. Without one, the chooser opens beside what the drive holds.
   - `makeHardDisk` writes an MBR, a FAT16 partition at LBA 63 and the format, using 16 heads,
     63 sectors, at most 504 MB. The boot code is placeholder text until DOS's `sys` replaces it.
+    On the RP2350, SdFat refuses a seek past a file's end, so "Create a hard disk" failed there
+    ("card full?") until v0.3.3: `writeAt` now falls back to `extendTo`, which writes the zeros
+    with a percentage on screen. Not yet tested on the device.
 - **`pc_folder.cpp`, the D: folder disk (`hdb` = a directory):**
   - `ide.c`'s `block_device_init` hands a directory to it. It builds a virtual FAT16 disk: MBR,
     a partition at LBA 63, the FAT and directories (with VFAT long names) in RAM. Files are

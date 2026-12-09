@@ -6,11 +6,13 @@
 // it. Sizes stop at 504 MB, the most a disk can have with the 16-head, 63-sector geometry
 // tiny386 gives raw images and still need no BIOS translation, so the partition table, the BIOS
 // and every DOS agree on the CHS layout.
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "pc_internal.h"
@@ -221,8 +223,37 @@ void putChs(uint8_t *p, uint32_t lba) {
   p[2] = (uint8_t)c;
 }
 
+// Appends zeros from the file's end up to `pos`. The RP2350's SdFat refuses a seek past the end
+// of a file (FatFile::seekSet), where FatFS (P4) and Windows extend it, so there the image has to
+// be written out in full. Shows the progress, since 504 MB takes minutes on the PicoCalc's SD.
+// makeHardDisk's zero buffer and the name shown with the progress, set while it runs.
+const uint8_t *s_zero = nullptr;
+size_t s_zeroLen = 0;
+const char *s_extendLabel = "";
+
+bool extendTo(FILE *f, long pos) {
+  if (!s_zero || fseek(f, 0, SEEK_END) != 0) return false;
+  long at = ftell(f);
+  if (at < 0) return false;
+  long shownMB = -1;
+  while (at < pos) {
+    const size_t n = (size_t)std::min<long>(pos - at, (long)s_zeroLen);
+    if (fwrite(s_zero, 1, n, f) != n) return false;
+    at += (long)n;
+    if (at >> 23 != shownMB) {   // every 8 MB
+      shownMB = at >> 23;
+      char line[64];
+      snprintf(line, sizeof line, "%s... %ld%%", s_extendLabel, (long)((int64_t)at * 100 / pos));
+      ui::message("Creating", line);
+    }
+  }
+  return true;
+}
+
 bool writeAt(FILE *f, uint32_t lba, const uint8_t *data, size_t bytes) {
-  const bool ok = fseek(f, (long)lba * 512, SEEK_SET) == 0 && fwrite(data, 1, bytes, f) == bytes;
+  const long pos = (long)lba * 512;
+  bool ok = fseek(f, pos, SEEK_SET) == 0 || (extendTo(f, pos) && fseek(f, pos, SEEK_SET) == 0);
+  ok = ok && fwrite(data, 1, bytes, f) == bytes;
   if (!ok) hal_log("hard disk: write of %u bytes at sector %u failed", (unsigned)bytes, (unsigned)lba);
   return ok;
 }
@@ -242,6 +273,8 @@ bool makeHardDisk(const std::string &path, int sizeMB) {
   FILE *f = fopen(path.c_str(), "wb");
   if (!f) return false;
   std::vector<uint8_t> zero(512 * kPartStart, 0);   // the largest run of zeros: the gap after the MBR
+  s_zero = zero.data();
+  s_zeroLen = zero.size();
   uint8_t s[512];
   bool ok = true;
 
@@ -297,8 +330,10 @@ bool makeHardDisk(const std::string &path, int sizeMB) {
   for (uint32_t i = 0; ok && i < nFats; i++) ok = writeAt(f, fat0 + i * fatSz, s, 512);
 
   // The data area is never read before DOS writes it, so the file is only extended to its full
-  // size (FAT on the card allocates the clusters without writing them).
+  // size (FAT on the card allocates the clusters without writing them). On the RP2350 the seek
+  // fails, and writeAt writes the zeros instead (extendTo).
   ok = ok && writeAt(f, total - 1, zero.data(), 512);
+  s_zero = nullptr;
   if (fclose(f) != 0) ok = false;
   if (!ok) remove(path.c_str());
   hal_log("hard disk %s: %u sectors, %u-sector clusters, FAT %u sectors, %s", path.c_str(),
@@ -705,8 +740,12 @@ void pcdisk_create_menu() {
       continue;
 
     makeDirs(sdPath("pico-386"));
-    ui::message("Creating", (names[nameSel] + ", " + kSizes[sizeSel].label + "... please wait").c_str());
-    if (!makeHardDisk(path, kSizes[sizeSel].mb)) {
+    const std::string what = names[nameSel] + ", " + kSizes[sizeSel].label;
+    ui::message("Creating", (what + "... please wait").c_str());
+    s_extendLabel = what.c_str();
+    const bool made = makeHardDisk(path, kSizes[sizeSel].mb);
+    s_extendLabel = "";
+    if (!made) {
       ui::message("Error", "Cannot write the image (card full?)", 2500);
       continue;
     }
