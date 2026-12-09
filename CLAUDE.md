@@ -756,6 +756,16 @@ edit its grid and rerun it). The task **PicoMultiLoader: Package**, or
 `build-pml/pico-386/` and a zip. The version goes into app.ini and the RP2350's binary_info
 (`binfo_rp2350.c`, `-DPICO386_VERSION`, emu8's block). The P4 .bin's descriptor version comes
 from the precompiled core and can't be set.
+**Version and splash (2026-12-09, the user asked):** `pico386/src/version.h` (`PICO386_VERSION`) is
+the one place the version lives; `package.ps1 -Version` rewrites it. The boot splash (2 s, `showSplash`
+in app.cpp, skipped on the web and in desktop runs with `PC_INI`/`PC_KEYS`) is
+`docs/pico-386-splash.png` through `tools/gen_splash.py` (`frontend/splash_img.h`, 200 KB of flash,
+its "by Hexadev" byline painted out), with "v" + the version drawn there as text. Rerun the script
+after changing the PNG.
+The home menu's **About** (`aboutMenu` in pc_profiles.cpp, 2026-12-09) lists the version and the
+credits (README's and THIRD_PARTY.md's tables, plus the QEMU authors from the file headers); one row
+depends on the build (Arduino-ESP32, arduino-pico, SDL2 or Emscripten). Released as v1.0.0, when
+the loader's app name became Pico-386.
 The header lands at 0x10003124, behind arduino-pico's 12 KB OTA stub, and PicoMultiLoader's
 `read_binary_info` (rp2xxx/src/uf2_image.c) scans only 0x500 bytes from the image start, so its
 details screen doesn't see it yet. emu8 has the same problem. The fix belongs in PicoMultiLoader:

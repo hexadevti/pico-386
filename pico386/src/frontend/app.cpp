@@ -15,6 +15,8 @@
 #include "browser.h"
 #include "settings.h"
 #include "netmenu.h"
+#include "splash_img.h"
+#include "../version.h"
 #include "../hal/hal.h"
 #include "../pc/pc_internal.h"
 #include "../pc/pc_glue.h"
@@ -356,13 +358,36 @@ static void runGame(const EmuCore &core, const std::string &rom) {
 }
 
 // ------------------------------------------------------------------------------------------------
+// The boot splash (docs/pico-386-splash.png through tools/gen_splash.py) with the version drawn
+// where its byline was, so a release only changes version.h. The page has its own loading screen,
+// and a desktop test run (PC_INI or PC_KEYS) skips it so its key timings stay as they were.
+static bool showSplash() {
+#if defined(EMU_WEB)
+  return false;
+#else
+#if defined(BOARD_DESKTOP)
+  if (getenv("PC_INI") || getenv("PC_KEYS")) return false;
+#endif
+  memcpy(ui::canvas(), kSplash, sizeof kSplash);
+  ui::text(PANEL_W / 2, kSplashTextY, "v" PICO386_VERSION_STR, RGB565(196, 196, 232), 2, ui::MC);
+  ui::present();
+  return true;
+#endif
+}
+
 void app_setup() {
   hal_init();
   if (!ui::begin()) { hal_log("out of memory for the UI canvas"); for (;;) hal_delay(1000); }
-  hal_panel_fill(0, 0, PANEL_W, PANEL_H, 0);
+  const uint32_t t0 = hal_millis();
+  const bool splash = showSplash();
+  if (!splash) hal_panel_fill(0, 0, PANEL_W, PANEL_H, 0);
+  hal_log("pico-386 v" PICO386_VERSION_STR);
   if (hal_sd_mounted()) settingsLoad();
   hal_audio_volume(g_settings.volume);
   netApply();                           // Wi-Fi first, while internal RAM is free
+  // the splash stays 2 s in all, the loading above included; keys pressed meanwhile wait in the
+  // queue for the home menu
+  if (splash && hal_millis() - t0 < 2000) hal_delay(2000 - (hal_millis() - t0));
 }
 
 void app_loop() {

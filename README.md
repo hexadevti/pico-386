@@ -1,4 +1,6 @@
-# pico-386
+# Pico-386
+
+<img src="docs/screenshots/splash.png" width="320" alt="The Pico-386 boot splash">
 
 A 386 PC for the **ClockworkPi PicoCalc**: DOS, Windows 3.x, VGA, Sound Blaster 16, Adlib and
 the PC speaker, on the PicoCalc's own screen and keyboard. It runs on two modules:
@@ -12,9 +14,10 @@ The same code also builds for the desktop (SDL2), for debugging. The emulator is
 [tiny386](https://github.com/hchunhui/tiny386). The menus and the hardware layer come from the
 author's pico-amiga and [emu8](https://github.com/hexadevti/emu8).
 
-**Try it on a phone:** a web version runs in the browser at
-[386.hexadevit.com](https://386.hexadevit.com). It boots FreeDOS, with a touch keyboard, a
-game keyboard, a trackpad and pinch zoom.
+**Try it in the browser: [https://386.hexadevit.com/](https://386.hexadevit.com/).** The web
+version runs on a phone, a tablet or a computer, with nothing to install. It boots FreeDOS, and
+has a touch keyboard, a game keyboard, a trackpad and pinch zoom. You can upload your own disk
+images and zips, or send them from a PC, and browse the old web through Protoweb.
 
 <p>
 <img src="docs/screenshots/home.png" width="320" alt="The home menu">
@@ -27,6 +30,9 @@ game keyboard, a trackpad and pinch zoom.
 <img src="docs/screenshots/ingame-menu.png" width="320" alt="The in-game menu">
 <img src="docs/screenshots/snapshot-save.png" width="320" alt="Naming a new snapshot">
 <img src="docs/screenshots/snapshots.png" width="320" alt="A startup's snapshots">
+<img src="docs/screenshots/search.png" width="320" alt="Searching a long file list with F2">
+<img src="docs/screenshots/disk-name.png" width="320" alt="Naming a new hard disk">
+<img src="docs/screenshots/about.png" width="320" alt="The About screen with the credits">
 </p>
 
 The screenshots come from the desktop build, which draws the same 320x320 picture as the
@@ -68,13 +74,15 @@ Download the files from the [releases page](https://github.com/hexadevti/pico-38
 | File | For |
 |---|---|
 | `pico-386-pml-vX.Y.Z.zip` | [PicoMultiLoader](https://github.com/hexadevti/PicoMultiLoader), both modules |
+| `pico-386-pml-rp2350-vX.Y.Z.zip`, `pico-386-pml-p4-vX.Y.Z.zip` | PicoMultiLoader, one module only |
 | `pico-386-rp2350-vX.Y.Z.uf2` | a Pico 2 or a Pico LiPo 2 (RP2350) |
 | `pico-386-p4-vX.Y.Z.bin` | an ESP32-P4: the app alone, for a loader |
 | `pico-386-p4-merged-vX.Y.Z.bin` | an ESP32-P4: the whole flash image, for esptool |
+| `pico-386-sdcard-vX.Y.Z.zip` | the SD card's data alone: the BIOS, FreeDOS and the empty disks |
 
 - **PicoMultiLoader:** unzip the `pml` zip into the root of the SD card. It makes a `pico-386/`
   folder holding both builds, the BIOS (`roms/`) and the free disks (`disks/`, see
-  [The SD card](#the-sd-card)), and the loader picks the build for your module. PC-386 then shows
+  [The SD card](#the-sd-card)), and the loader picks the build for your module. Pico-386 then shows
   on the loader's Home screen.
 - **Pico 2 without a loader:** hold **BOOTSEL** while plugging in USB, then copy the `.uf2` onto
   the `RP2350` drive. This replaces any loader you had.
@@ -161,8 +169,13 @@ time until it fits. The CPU type only changes what programs detect, not the spee
 | **Rename**, **Delete** | Rename the startup, or delete it (every one but PC). |
 
 The file browser shows only files that fit the drive, and labels each one with its type and
-size: "Floppy 1.44 MB", "Hard disk 128 MB", "CD 650 MB", "Zip 226 KB". Typing letters jumps to
-the names that start with them.
+size: "Floppy 1.44 MB", "Hard disk 128 MB", "CD 650 MB", "Zip 226 KB". In a long list:
+
+- **Typing a letter** jumps to the first name that starts with it. The same letter again goes to
+  the next one, and several letters typed quickly add up.
+- **F2** searches: type part of a name, and the list shows only the names that hold it. Esc
+  brings the whole list back.
+- A name or a value too long for its row scrolls while the row is selected.
 
 **D: is a folder or a zip on the card.** It's the easy way to get files in and out of the PC.
 Put programs or games in a folder from your computer, then pick that folder as D:.
@@ -217,7 +230,8 @@ two.
 **Create a hard disk** (home menu) makes a new, empty, formatted C: drive:
 
 1. Pick a size: 32, 64, 128, 256 or 504 MB.
-2. Pick a file: `c.img` or a new `diskN.img`.
+2. Pick a file: `c.img`, a new `diskN.img`, or **Type a name** for a name of your own (`.img` is
+   added).
 
 The disk comes out partitioned and formatted (FAT16). Until DOS is installed on it, it shows
 "This hard disk has no DOS yet". To install DOS, put a DOS install floppy in A:, then Start.
@@ -233,6 +247,9 @@ PC; eject it to boot from C:.
 **Settings** has the volume, the FPS meter, the font size for 80x25 text (4x12, which fills the
 screen, or 4x8) and the BIOS folder. The FPS line also shows the PC's speed in MIPS (millions of
 instructions per second). It reads low while DOS sits idle at a prompt.
+
+**About** (home menu) shows the version and the credits: everyone whose work is in the firmware
+or on the SD card.
 
 ### Keys
 
@@ -363,6 +380,10 @@ arduino-cli folder, with FreeRTOS at 150 MHz (raised to 300 MHz at start), and w
 **A release.** `tools/pml-app/package.ps1 -Version X.Y.Z` builds both firmwares and writes
 `build-pml/pico-386/` and the PicoMultiLoader zip. The zip also carries the SD card's data: every
 file under `sdcard/pico-386/` that git tracks (the BIOS, the FreeDOS and empty disks, the tests).
+The version lives in [`pico386/src/version.h`](pico386/src/version.h), which the script rewrites;
+the boot splash and the About screen show it. The splash picture is
+[`docs/pico-386-splash.png`](docs/pico-386-splash.png): after changing it, run
+`python tools/gen_splash.py` to regenerate `pico386/src/frontend/splash_img.h`.
 
 **Desktop.** You need MSYS2 MinGW32 with SDL2 and CMake. Run the task **desktop: build**, or:
 

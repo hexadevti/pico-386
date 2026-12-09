@@ -5,9 +5,8 @@
 #include "ui.h"
 #include "uitext.h"
 #include "../hal/hal.h"
-#if defined(EMU_WEB)
 #include <string>
-#endif
+#include <vector>
 
 namespace ui {
 
@@ -39,6 +38,9 @@ static inline uint16_t mix(uint16_t a, uint16_t b, int t) {      // t: 0 = a .. 
 static inline int alpha256(uint8_t a) { return a + (a >> 7); }
 
 static inline bool onPanel(int x, int y) { return (unsigned)x < PANEL_W && y >= s_rowMin && y < PANEL_H; }
+
+// Columns text may draw in, [s_clipL, s_clipR): the list's scrolling label stays inside its row.
+static int s_clipL = 0, s_clipR = PANEL_W;
 
 // ------------------------------------------------------------------------------------------------
 #if defined(PICO386_LOWMEM)
@@ -153,6 +155,32 @@ static void fitText(char *buf, size_t n, const char *s, uint8_t font, int maxW) 
   buf[0] = 0;
 }
 
+// s broken into lines of at most maxW pixels, at spaces (a word wider than a line is split). The
+// last line ends in ".." when the text needs more than maxLines. Returns the number of lines.
+static int wrapText(const char *s, uint8_t font, int maxW, char (*lines)[96], int maxLines) {
+  const int adv = uiFont(font).adv, maxC = maxW / adv < 95 ? maxW / adv : 95;
+  int n = 0;
+  while (s && *s && n < maxLines) {
+    while (*s == ' ') s++;
+    if (!*s) break;
+    int len = (int)strlen(s), take = len;
+    if (len > maxC) {
+      take = maxC;
+      while (take > 0 && s[take] != ' ') take--;     // the last space that fits
+      if (take == 0) take = maxC;                     // one long word: split it
+    }
+    if (n == maxLines - 1 && take < len) {            // no room for the rest
+      fitText(lines[n], sizeof lines[n], s, font, maxW);
+      return n + 1;
+    }
+    snprintf(lines[n], sizeof lines[n], "%.*s", take, s);
+    for (int e = take; e > 0 && lines[n][e - 1] == ' '; e--) lines[n][e - 1] = 0;
+    n++;
+    s += take;
+  }
+  return n;
+}
+
 template <class Col>
 static void textWith(int x, int y, const char *s, uint8_t font, uint8_t datum, int scale, Col col) {
   int32_t left, top;
@@ -167,7 +195,7 @@ static void textWith(int x, int y, const char *s, uint8_t font, uint8_t datum, i
     for (int dy = 0; dy < scale; dy++)
       for (int dx = 0; dx < scale; dx++) {
         const int X = left + px * scale + dx, Y = top + py * scale + dy;
-        if (onPanel(X, Y)) s_cv[Y * PANEL_W + X] = col(X, Y);
+        if (onPanel(X, Y) && X >= s_clipL && X < s_clipR) s_cv[Y * PANEL_W + X] = col(X, Y);
       }
   });
 }
@@ -379,13 +407,17 @@ static void drawHints(const char *hints) {
     n++;
     p = semi ? semi + 1 : bar + 1 + ll;
   }
+  // the gap between pairs shrinks (12 down to 4 px) when they would not fit the panel
   int total = 0;
-  for (int i = 0; i < n; i++)
-    total += textWidth(pairs[i].key) + 8 + 4 + textWidth(pairs[i].label) + (i ? 12 : 0);
+  for (int i = 0; i < n; i++) total += textWidth(pairs[i].key) + 8 + 4 + textWidth(pairs[i].label);
+  int gap = 12;
+  while (gap > 4 && total + gap * (n - 1) > PANEL_W - 8) gap--;
+  total += gap * (n > 0 ? n - 1 : 0);
   int x = (PANEL_W - total) / 2;
+  if (x < 2) x = 2;
   const int y = kFootY + 5;
   for (int i = 0; i < n; i++) {
-    if (i) x += 12;
+    if (i) x += gap;
     const int kw = textWidth(pairs[i].key) + 8;
     fillRound(x, y, kw, 13, 3, kKeycap);
     fill(x + 2, y, kw - 4, 1, mix(kKeycap, kText, 70));
@@ -472,14 +504,21 @@ void message(const char *title, const char *line, uint32_t holdMs) {
   if (holdMs) hal_delay(holdMs);
   return;
 #endif
-  const int w = 248, h = 74, x = (PANEL_W - w) / 2, y = (PANEL_H - h) / 2;
+  // 248 wide for one short line; a longer line gets the panel's width less a margin, and wraps
+  constexpr int kMaxLines = 8, kLineH = 15;
+  const int w = line && textWidth(line, 3) > 248 - 24 ? PANEL_W - 16 : 248;
+  char lines[kMaxLines][96];
+  const int nl = line ? wrapText(line, 3, w - 24, lines, kMaxLines) : 0;
+  const int h = 74 + (nl > 1 ? (nl - 1) * kLineH : 0), x = (PANEL_W - w) / 2, y = (PANEL_H - h) / 2;
   blendRound(x + 4, y + 5, w, h, 8, 0, 130);                 // shadow
   fillRoundGrad(x - 1, y - 1, w + 2, h + 2, 9, kAccent, kAccent2);
   fillRound(x + 1, y + 1, w - 2, h - 2, 7, kCard);
-  text(PANEL_W / 2, y + 17, title, kText, 2, MC);
+  char t[48];
+  fitText(t, sizeof t, title, 2, w - 20);
+  text(PANEL_W / 2, y + 17, t, kText, 2, MC);
   for (int i = 0; i < 120; i++)
     fill(PANEL_W / 2 - 60 + i, y + 29, 1, 1, mix(kAccent, kAccent2, i * 256 / 120));
-  if (line) text(PANEL_W / 2, y + 50, line, kDim, 3, MC);
+  for (int i = 0; i < nl; i++) text(PANEL_W / 2, y + 50 + i * kLineH, lines[i], kDim, 3, MC);
   present();
   if (holdMs) hal_delay(holdMs);
 }
@@ -525,7 +564,11 @@ bool editText(const char *title, const char *prompt, char *buf, size_t cap) {
     fillRoundGrad(x - 1, y - 1, w + 2, h + 2, 9, kAccent, kAccent2);
     fillRound(x + 1, y + 1, w - 2, h - 2, 7, kCard);
     ui::text(PANEL_W / 2, y + 17, title, kText, 2, MC);
-    if (prompt) ui::text(PANEL_W / 2, y + 36, prompt, kDim, 3, MC);
+    if (prompt) {
+      char pbuf[64];
+      fitText(pbuf, sizeof pbuf, prompt, 3, w - 24);
+      ui::text(PANEL_W / 2, y + 36, pbuf, kDim, 3, MC);
+    }
     // the field: the end of the text when it is wider than the box, then the cursor
     const int fx = x + 12, fw = w - 24, fy = y + 50;
     fillRound(fx, fy, fw, 22, 4, kLine);
@@ -568,9 +611,10 @@ uint8_t waitKey(uint32_t timeoutMs) {
   }
 }
 
-// The row typing k jumps to, or sel when none matches. One letter (or the same one again) goes to
-// the next row after sel starting with it, so pressing it repeatedly cycles through them; several
-// different letters typed in a row find the first row from sel on that starts with them.
+// The row typing k jumps to, or sel when none matches. One letter goes to the first row starting
+// with it, or, when the selected row already does, to the next one, so pressing it again cycles
+// through them; several different letters typed in a row find the first row from sel on that
+// starts with them.
 static Item rowOf(const Screen &screen, const Item *items, int i) {
   return items ? items[i] : screen.itemAt(screen.ctx, i);
 }
@@ -588,16 +632,129 @@ static int typeAhead(const Screen &screen, const Item *items, int n, int sel, ui
   for (size_t i = 0; i < len; i++) same &= typed[i] == c;
   const char *want = same ? &typed[len - 1] : typed;
   const size_t wantLen = same ? 1 : len;
-  const int start = same ? sel + 1 : sel;
+  auto startsWith = [&](const char *l, const char *w, size_t wl) {
+    size_t m = 0;
+    while (m < wl && l[m] && ((l[m] >= 'A' && l[m] <= 'Z') ? l[m] + 32 : l[m]) == w[m]) m++;
+    return m == wl;
+  };
+  int start = sel;
+  if (same) {
+    const char *cur = sel >= 0 && sel < n ? rowOf(screen, items, sel).label : nullptr;
+    start = cur && startsWith(cur, want, 1) ? sel + 1 : 0;
+  }
   for (int i = 0; i < n; i++) {
     const int j = (start + i) % n;
+    if (j < screen.typeFrom) continue;
     const char *l = rowOf(screen, items, j).label;
-    if (!l) continue;
-    size_t m = 0;
-    while (m < wantLen && l[m] && ((l[m] >= 'A' && l[m] <= 'Z') ? l[m] + 32 : l[m]) == want[m]) m++;
-    if (m == wantLen) return j;
+    if (l && startsWith(l, want, wantLen)) return j;
   }
   return sel;
+}
+
+// F2 in a list longer than the screen: asks for part of a name and lists only the rows whose label
+// holds it (any case), through itemAt. Returns what that list returns, with *sel the row in the
+// full list; Esc or Backspace there come back here as -1 (the full list again).
+struct Filtered {
+  const Screen *base;
+  const Item *items;
+  std::vector<uint16_t> idx;
+};
+
+static bool holds(const char *l, const char *w) {
+  auto low = [](char c) { return (char)((c >= 'A' && c <= 'Z') ? c + 32 : c); };
+  for (; *l; l++) {
+    size_t m = 0;
+    while (w[m] && l[m] && low(l[m]) == low(w[m])) m++;
+    if (!w[m]) return true;
+  }
+  return false;
+}
+
+static int searchList(const Screen &screen, const Item *items, int n, int *sel) {
+  char want[32] = "";
+  if (!editText(screen.title, "Search: part of the name", want, sizeof want)) return -1;
+  Filtered f;
+  f.base = &screen;
+  f.items = items;
+  try {
+    for (int i = screen.typeFrom; i < n && i < 65536; i++) {
+      const Item it = rowOf(screen, items, i);
+      if (it.label && holds(it.label, want)) f.idx.push_back((uint16_t)i);
+    }
+  } catch (...) {
+    message("Search", "Not enough memory", 1500);
+    return -1;
+  }
+  if (f.idx.empty()) {
+    drawBackground();
+    message("Search", (std::string("Nothing holds \"") + want + "\"").c_str(), 1500);
+    return -1;
+  }
+  Screen fs = screen;
+  fs.ctx = &f;
+  fs.typeFrom = 0;
+  fs.itemAt = [](void *c, int i) {
+    const Filtered &f = *(const Filtered *)c;
+    return rowOf(*f.base, f.items, f.idx[i]);
+  };
+  if (screen.prepare) fs.prepare = [](void *c, int first, int count) {
+    const Filtered &f = *(const Filtered *)c;
+    for (int i = first; i < first + count; i++) f.base->prepare(f.base->ctx, f.idx[i], 1);
+  };
+  if (screen.picture) fs.picture = [](void *c, int i, int x, int y, bool on) {
+    const Filtered &f = *(const Filtered *)c;
+    f.base->picture(f.base->ctx, f.idx[i], x, y, on);
+  };
+  const std::string sub = std::string("\"") + want + "\": " + std::to_string(f.idx.size()) + " found";
+  fs.subtitle = sub.c_str();
+  fs.hints = "Enter|Select;F2|Search;Esc|All";
+  int fsel = 0;
+  for (size_t i = 0; i < f.idx.size(); i++) if (f.idx[i] >= *sel) { fsel = (int)i; break; }
+  const uint8_t k = list(fs, nullptr, (int)f.idx.size(), &fsel);
+  if (k == KEY_ESC || k == KEY_BACKSPACE) return -1;
+  *sel = f.idx[fsel];
+  return k;
+}
+
+// The selected row's label, second line and value, when they are wider than the room they have:
+// they scroll left to show their end and come back, redrawn alone (and pushed alone) between keys.
+struct Marquee {
+  struct Piece {
+    char text[128];
+    uint8_t font = 0;
+    int y = 0, x0 = 0, x1 = 0;       // middle row; its room, x0 to x1
+    int over = 0, off = -1;          // pixels it is too wide; offset drawn
+    uint16_t col = 0;
+  } piece[3];                        // label, second line, value
+  int rowX = 0, rowW = 1;
+  bool active() const { return piece[0].over > 0 || piece[1].over > 0 || piece[2].over > 0; }
+};
+
+// Pixels scrolled at t ms: a pause, a scroll at 40 px/s to the end, a pause there, then again.
+static int marqueeOffset(int over, uint32_t t) {
+  constexpr uint32_t kHold = 1200, kPerPx = 25;
+  const uint32_t run = (uint32_t)over * kPerPx, cycle = 2 * kHold + run;
+  t %= cycle;
+  return t < kHold ? 0 : t < kHold + run ? (int)((t - kHold) / kPerPx) : over;
+}
+
+static void marqueeStep(Marquee &m, uint32_t t) {
+  for (Marquee::Piece &p : m.piece) {
+    if (p.over <= 0) continue;
+    const int off = marqueeOffset(p.over, t);
+    if (off == p.off) continue;
+    p.off = off;
+    const UiFont &f = uiFont(p.font);
+    const int top = p.y - f.boxH / 2 - 1, h = f.rows - f.r0 + 2;
+    for (int px = p.x0; px < p.x1; px++) {      // the highlight's gradient under the text, as drawn
+      const uint16_t c = mix(kSelA, kSelB, m.rowW > 1 ? (px - m.rowX) * 256 / (m.rowW - 1) : 0);
+      for (int py = top; py < top + h; py++) s_cv[py * PANEL_W + px] = c;
+    }
+    s_clipL = p.x0; s_clipR = p.x1;
+    text(p.x0 - off, p.y, p.text, p.col, p.font, ML);
+    s_clipL = 0; s_clipR = PANEL_W;
+    hal_panel_push(p.x0, top, p.x1 - p.x0, h, s_cv + top * PANEL_W + p.x0, PANEL_W);
+  }
 }
 
 uint8_t list(const Screen &screen, const Item *items, int n, int *sel) {
@@ -685,7 +842,9 @@ uint8_t list(const Screen &screen, const Item *items, int n, int *sel) {
 
     if (screen.prepare && n > 0) screen.prepare(screen.ctx, first, n - first < rows ? n - first : rows);
     const bool scroll = n > rows;
+    Marquee mq;
     const int rowX = cardX + 4, rowW = cardW - 8 - (scroll ? 8 : 0);
+    mq.rowX = rowX; mq.rowW = rowW;
     for (int i = 0; i < rows && first + i < n; i++) {
       const Item it = rowOf(screen, items, first + i);
       const int y = top + i * rowH, cy = y + rowH / 2;
@@ -723,19 +882,39 @@ uint8_t list(const Screen &screen, const Item *items, int n, int *sel) {
         const int vr = right - (it.adjust ? 10 : 0);
         text(vr, cy, vbuf, on ? kSelText : kAccent, 3, MR);
         valueW = vw + (it.adjust ? 20 : 0);
+        if (on && vw > 0) {                      // cut: the whole value scrolls in the room it got
+          Marquee::Piece &v = mq.piece[2];
+          snprintf(v.text, sizeof v.text, "%s", it.value);
+          v.font = 3; v.y = cy; v.x0 = vr - vw; v.x1 = vr; v.col = kSelText; v.off = 0;
+          v.over = textWidth(v.text, 3) - vw;
+        }
         if (on && it.adjust) { arrow(vr - vw - 10, cy, false, kSelText); arrow(right - 4, cy, true, kSelText); }
       }
 
-      // label, cut to fit before the value column
-      char buf[72];
-      const int maxChars = (right - lx - (valueW ? valueW + 10 : 0)) / 7;
-      snprintf(buf, sizeof(buf), "%s", it.label);
-      if ((int)strlen(buf) > maxChars && maxChars > 3) { buf[maxChars - 2] = '.'; buf[maxChars - 1] = '.'; buf[maxChars] = 0; }
+      // the label, cut to fit before the value column, and the second line, cut at the row's end;
+      // on the selected row, what does not fit scrolls instead (Marquee)
+      const int labelR = right - (valueW ? valueW + 10 : 0);
+      const int subR = valueW ? labelR : right;   // the value's descenders reach the second line
+      const uint8_t lfont = it.sub ? 2 : 3;
+      const int ly = it.sub ? cy - 7 : cy, sy = cy + 8;
+      const uint16_t subCol = on ? mix(kSelText, kSelA, 70) : kDim;
+      char buf[128];
+      fitText(buf, sizeof buf, it.label, lfont, labelR - lx);
+      text(lx, ly, buf, fg, lfont, ML);
       if (it.sub) {
-        text(lx, cy - 7, buf, fg, 2, ML);
-        text(lx, cy + 8, it.sub, on ? mix(kSelText, kSelA, 70) : kDim, 1, ML);
-      } else {
-        text(lx, cy, buf, fg, 3, ML);
+        fitText(buf, sizeof buf, it.sub, 1, subR - lx);
+        text(lx, sy, buf, subCol, 1, ML);
+      }
+      if (on && labelR > lx) {
+        Marquee::Piece &l = mq.piece[0], &sb = mq.piece[1];
+        snprintf(l.text, sizeof l.text, "%s", it.label ? it.label : "");
+        l.font = lfont; l.y = ly; l.x0 = lx; l.x1 = labelR; l.col = fg; l.off = 0;
+        l.over = textWidth(l.text, lfont) - (labelR - lx);
+        if (it.sub) {
+          snprintf(sb.text, sizeof sb.text, "%s", it.sub);
+          sb.font = 1; sb.y = sy; sb.x0 = lx; sb.x1 = subR; sb.col = subCol; sb.off = 0;
+          sb.over = textWidth(sb.text, 1) - (subR - lx);
+        }
       }
     }
     if (scroll) {
@@ -745,10 +924,31 @@ uint8_t list(const Screen &screen, const Item *items, int n, int *sel) {
       fillRound(cardX + cardW - 9, trackY, 4, trackH, 2, kLine);
       fillRound(cardX + cardW - 9, barY, 4, barH, 2, kAccent);
     }
-    drawHints(screen.hints);
+    std::string hints = screen.hints ? screen.hints : "";
+    if (scroll) {                        // F2 goes in before Esc, the last
+      const size_t esc = hints.rfind(";Esc|");
+      hints.insert(esc == std::string::npos ? hints.size() : esc, hints.empty() ? "F2|Search" : ";F2|Search");
+    }
+    drawHints(hints.empty() ? nullptr : hints.c_str());
     present();
 
-    switch (const uint8_t k = waitKey(screen.refreshMs)) {
+    uint8_t k;
+    if (mq.active()) {                   // wait for a key, scrolling the selected row meanwhile
+      const uint32_t t0 = hal_millis();
+      for (;;) {
+        uint32_t wait = 30;
+        const uint32_t el = hal_millis() - t0;
+        if (screen.refreshMs) {
+          if (el >= screen.refreshMs) { k = 0; break; }
+          if (screen.refreshMs - el < wait) wait = screen.refreshMs - el;
+        }
+        if ((k = waitKey(wait)) != 0) break;
+        marqueeStep(mq, hal_millis() - t0);
+      }
+    } else {
+      k = waitKey(screen.refreshMs);
+    }
+    switch (k) {
       case 0: return 0;                  // refreshMs passed with no key
       case KEY_UP:   *sel = *sel > 0 ? *sel - 1 : n - 1; break;
       case KEY_DOWN: *sel = *sel < n - 1 ? *sel + 1 : 0; break;
@@ -757,6 +957,12 @@ uint8_t list(const Screen &screen, const Item *items, int n, int *sel) {
       case KEY_END:  *sel = n - 1; break;
       case KEY_ENTER: case KEY_LEFT: case KEY_RIGHT: case KEY_ESC: case KEY_BACKSPACE:
         return k;
+      case KEY_F2:
+        if (scroll) {
+          const int r = searchList(screen, items, n, sel);
+          if (r >= 0) return (uint8_t)r;
+        }
+        break;
       default:
         if (n > 0 && ((k >= 'a' && k <= 'z') || (k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9')))
         {

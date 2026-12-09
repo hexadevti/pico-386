@@ -8,8 +8,8 @@
 # emulator's data folder, so the zip carries the files git tracks under sdcard/pico-386/ (the BIOS,
 # the free disks, the tests): never MS-DOS, Windows or games, which are only on this computer.
 #
-# The version goes into app.ini and, on the RP2350, into the UF2's binary_info (binfo_rp2350.c),
-# which the loader's details screen reads. The P4 .bin's app descriptor version comes from the
+# The version goes into app.ini and pico386/src/version.h (the boot splash shows it, and on the
+# RP2350 it is the UF2's binary_info, binfo_rp2350.c, which the loader's details screen reads). The P4 .bin's app descriptor version comes from the
 # precompiled Arduino core, so the details screen shows the core's version there.
 param(
   [Parameter(Mandatory)] [string]$Version,
@@ -22,6 +22,11 @@ $sketch = Join-Path $repo 'pico386'
 $out    = Join-Path $repo 'build-pml'
 $rpOut  = Join-Path $out 'rp2350'
 $p4Out  = Join-Path $out 'p4'
+
+# version.h is the one place the firmware takes its version from
+$verH = Join-Path $sketch 'src\version.h'
+$verText = (Get-Content -Raw $verH) -replace '(?m)^(#define PICO386_VERSION ).*$', "`${1}$Version"
+[IO.File]::WriteAllText($verH, $verText.Replace("`r`n", "`n"))
 
 # The same boards and flags as the VS Code tasks (.vscode/tasks.json).
 $RP_FQBN = 'rp2040:rp2040:rpipico2:arch=arm,os=freertos,freq=150,flash=4194304_65536,usbstack=picosdk,opt=Optimize2,exceptions=Enabled'
@@ -43,7 +48,7 @@ function Invoke-Compile([string[]]$ArgList, [hashtable]$Env = @{}) {
 }
 
 if (-not $SkipBuild) {
-  $rpFlags = "-DBOARD_PICOCALC_RP2350 -DPICO386_VERSION=$Version -I{build.source.path}/src/hal/picocalc_rp2350/include"
+  $rpFlags = "-DBOARD_PICOCALC_RP2350 -I{build.source.path}/src/hal/picocalc_rp2350/include"
   Write-Host "== RP2350"
   Invoke-Compile @('--fqbn', $RP_FQBN,
     '--build-property', "compiler.cpp.extra_flags=$rpFlags",

@@ -259,6 +259,7 @@ bool browseRom(const EmuCore &core, std::string &outPath, const BrowseOpts *opts
     scr.itemAt = rowAt;
     scr.ctx = &rows;
     if (opts && opts->tag) scr.prepare = prepareRows;
+    scr.typeFrom = rows.head;
     scr.title = opts && opts->title ? opts->title : core.name;
     scr.subtitle = shown.c_str();
     scr.hints = atRoot ? "Enter|Open;Esc|Back" : "Enter|Open;Bs|Up;Esc|Back";

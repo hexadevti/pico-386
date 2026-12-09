@@ -22,6 +22,7 @@
 #include "../frontend/settings.h"
 #include "../hal/hal.h"
 #include "../../core.h"
+#include "../version.h"
 
 extern const EmuCore kPC386;
 
@@ -200,6 +201,50 @@ static bool openStartup(const Startup &st, std::string &iniOut) {
   }
 }
 
+// The About screen: the version and everyone whose work is in the firmware or on the card
+// (README's and THIRD_PARTY.md's tables). A selected row's long text scrolls by itself.
+static void aboutMenu() {
+  static const ui::Item kRows[] = {
+    { "Pico-386 v" PICO386_VERSION_STR, nullptr, ui::ICON_PLAY,
+      "By Hexadev (github.com/hexadevti), GPL-2.0-or-later" },
+    { "tiny386", nullptr, ui::ICON_CHART,
+      "The 386 PC emulator, by Chunhui He (github.com/hchunhui/tiny386), BSD-3-Clause" },
+    { "QEMU device models", nullptr, ui::ICON_CHART,
+      "VGA, IDE, PIC, PIT, i8042, NE2000 by Fabrice Bellard; SB16, DMA, Adlib by Vassili Karpov; speaker by Joachim Henke (MIT)" },
+    { "OPL2 (fmopl)", nullptr, ui::ICON_VOLUME,
+      "By Tatsuyuki Satoh (MAME), via DOSBox, QEMU and tiny386, LGPL-2.1-or-later" },
+    { "inih", nullptr, ui::ICON_GEAR, "The .ini parser, by Ben Hoyt, BSD-3-Clause" },
+    { "UI fonts", nullptr, ui::ICON_GEAR, "X11 misc-fixed 6x10 and 7x13, via FabGL and emu8, public domain" },
+    { "SeaBIOS and SeaVGABIOS", nullptr, ui::ICON_LOAD,
+      "The BIOS on the SD card (from the tiny386 release), LGPL-3.0" },
+    { "FreeDOS 1.3 and UDVD2.SYS", nullptr, ui::ICON_LOAD,
+      "The free DOS and CD driver on the SD card (freedos.org), GPL" },
+#if defined(BOARD_PICOCALC_P4)
+    { "Arduino-ESP32 and ESP-IDF", nullptr, ui::ICON_GEAR, "By Espressif Systems, Apache-2.0 / LGPL" },
+#elif !defined(BOARD_DESKTOP) && !defined(EMU_WEB)
+    { "arduino-pico", nullptr, ui::ICON_GEAR, "The RP2350 core, by Earle F. Philhower III, LGPL-2.1" },
+#endif
+#if defined(EMU_WEB)
+    { "Emscripten", nullptr, ui::ICON_GEAR, "The web build's compiler, MIT / UIUC" },
+#elif defined(BOARD_DESKTOP)
+    { "SDL2", nullptr, ui::ICON_GEAR, "The desktop window, sound and keys, zlib license" },
+#endif
+    { "Frontend", nullptr, ui::ICON_PAD, "Menus and HAL from pico-amiga, emu16 and emu8, by Hexadev" },
+    { "PicoMultiLoader", nullptr, ui::ICON_EXIT, "The loader that starts Pico-386 on the PicoCalc" },
+    { "ClockworkPi PicoCalc", nullptr, ui::ICON_PAD, "The handheld this was made for" },
+  };
+  const int n = (int)(sizeof kRows / sizeof kRows[0]);
+  int sel = 0;
+  ui::Screen scr;
+  scr.title = "About";
+  scr.subtitle = "Pico-386 v" PICO386_VERSION_STR " and credits";
+  scr.hints = "Up/Dn|Move;Esc|Back";
+  for (;;) {
+    const uint8_t k = ui::list(scr, kRows, n, &sel);
+    if (k == KEY_ESC || k == KEY_BACKSPACE) return;
+  }
+}
+
 bool pcprof_home(std::string &iniOut) {
   int sel = -1;
   for (;;) {
@@ -210,8 +255,8 @@ bool pcprof_home(std::string &iniOut) {
 #else
     const int top = 0;
 #endif
-    const int rowNew = top + ns, rowCreate = rowNew + 1, rowSettings = rowNew + 2, rowExit = rowNew + 3,
-              rows = rowNew + 4;
+    const int rowNew = top + ns, rowCreate = rowNew + 1, rowSettings = rowNew + 2, rowAbout = rowNew + 3,
+              rowExit = rowNew + 4, rows = rowNew + 5;
     if (sel < 0) {                        // the startup last chosen
       sel = top;
       for (int i = 0; i < ns; i++)
@@ -230,6 +275,7 @@ bool pcprof_home(std::string &iniOut) {
     items[rowNew] = { "Create new startup", nullptr, ui::ICON_FOLDER, "A named set of drives (C:, a CD, a zip...)" };
     items[rowCreate] = { "Create a hard disk", nullptr, ui::ICON_SAVE, "A new, formatted C: drive (32-504 MB)" };
     items[rowSettings] = { "Settings", nullptr, ui::ICON_GEAR, "Volume, FPS meter" };
+    items[rowAbout] = { "About", nullptr, ui::ICON_CHART, "Version and credits" };
 #if defined(EMU_WEB)
     items[rowExit] = { "Restart", nullptr, ui::ICON_EXIT, "Save the files and reload the page" };
 #elif defined(BOARD_DESKTOP)
@@ -238,7 +284,7 @@ bool pcprof_home(std::string &iniOut) {
     items[rowExit] = { "Exit to loader", nullptr, ui::ICON_EXIT, "Back to the esp32loader menu" };
 #endif
     ui::Screen scr;
-    scr.title = "pico-386";
+    scr.title = "Pico-386";
     scr.subtitle = "386 PC + VGA";
     scr.hints = "Up/Dn|Move;Enter|Select";
     scr.logo = true;
@@ -266,6 +312,7 @@ bool pcprof_home(std::string &iniOut) {
     }
     if (sel == rowCreate) { pcdisk_create_menu(); continue; }
     if (sel == rowSettings) { pcprof_settings_menu(); continue; }
+    if (sel == rowAbout) { aboutMenu(); continue; }
     if (sel == rowExit) {
       hal_reboot_to_loader();
       return false;
