@@ -334,6 +334,9 @@ typedef void EndTransferFunc(IDEState *);
 struct IDEState {
     IDEIFState *ide_if;
     BlockDevice *bs;
+#ifdef TINY386_PICO
+    uint32_t io_count;  /* pico-386: transfers started, for the disk activity letters */
+#endif
     enum {
         IDE_HD, IDE_CD
     } drive_kind;
@@ -596,6 +599,9 @@ static void ide_sector_read(IDEState *s)
     printf("read sector=%" PRId64 " count=%d\n", sector_num, n);
 #endif
     s->io_nb_sectors = n;
+#ifdef TINY386_PICO
+    s->io_count++;
+#endif
     ret = s->bs->read_async(s->bs, sector_num, s->io_buffer, n, 
                             ide_sector_read_cb, s);
     if (ret < 0) {
@@ -649,6 +655,9 @@ static void ide_sector_write_cb1(IDEState *s)
 #if defined(DEBUG_IDE)
     printf("write sector=%" PRId64 "  count=%d\n",
            sector_num, s->io_nb_sectors);
+#endif
+#ifdef TINY386_PICO
+    s->io_count++;
 #endif
     ret = s->bs->write_async(s->bs, sector_num, s->io_buffer, s->io_nb_sectors, 
                              ide_sector_write_cb2, s);
@@ -1031,6 +1040,9 @@ static void ide_atapi_cmd_reply_end(IDEState *s)
     } else {
         /* see if a new sector must be read */
         if (s->lba != -1 && s->io_buffer_index >= s->cd_sector_size) {
+#ifdef TINY386_PICO
+            s->io_count++;
+#endif
             ret = cd_read_sector(s->bs, s->lba, s->io_buffer, s->cd_sector_size);
             if (ret < 0) {
                 ide_transfer_stop2(s);
@@ -2439,6 +2451,19 @@ static void block_device_reinit(BlockDevice *bs, const char *filename)
     bf->f = f;
     bf->start_offset = 0;
 }
+
+#ifdef TINY386_PICO
+/* pico-386: 1 when the drive is there and holds something (a CD drive, a disc), and its count of
+   transfers in *count */
+int ide_drive_io(IDEIFState *sif, int drive, uint32_t *count)
+{
+    IDEState *s = sif ? sif->drives[drive & 1] : NULL;
+    if (!s || !s->bs)
+        return 0;
+    *count = s->io_count;
+    return s->drive_kind == IDE_HD || s->bs->get_sector_count(s->bs) > 0;
+}
+#endif
 
 void ide_change_cd(IDEIFState *sif, int drive, const char *filename)
 {

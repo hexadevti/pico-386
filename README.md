@@ -78,10 +78,10 @@ Download the files from the [releases page](https://github.com/hexadevti/pico-38
 | `pico-386-rp2350-vX.Y.Z.uf2` | a Pico 2 or a Pico LiPo 2 (RP2350) |
 | `pico-386-p4-vX.Y.Z.bin` | an ESP32-P4: the app alone, for a loader |
 | `pico-386-p4-merged-vX.Y.Z.bin` | an ESP32-P4: the whole flash image, for esptool |
-| `pico-386-sdcard-vX.Y.Z.zip` | the SD card's data alone: the BIOS, FreeDOS and the empty disks |
+| `pico-386-sdcard-vX.Y.Z.zip` | the SD card's data alone: FreeDOS and the empty disks |
 
 - **PicoMultiLoader:** unzip the `pml` zip into the root of the SD card. It makes a `pico-386/`
-  folder holding both builds, the BIOS (`roms/`) and the free disks (`disks/`, see
+  folder holding both builds and the free disks (`disks/`, see
   [The SD card](#the-sd-card)), and the loader picks the build for your module. Pico-386 then shows
   on the loader's Home screen.
 - **Pico 2 without a loader:** hold **BOOTSEL** while plugging in USB, then copy the `.uf2` onto
@@ -95,14 +95,11 @@ Download the files from the [releases page](https://github.com/hexadevti/pico-38
 ## The SD card
 
 The card must be FAT32. Everything pico-386 uses lives in one folder, `/pico-386`. We recommend
-this layout, so the BIOS is found without any setting, the PC startup finds its hard disk, and
-the file browser opens where your files are:
+this layout, so the PC startup finds its hard disk and the file browser opens where your files
+are. The BIOS (SeaBIOS) is built into the firmware, so the card needs none:
 
 ```
 /pico-386/
-├── roms/
-│   ├── bios.bin          SeaBIOS     } required: the PC does not start without them
-│   └── vgabios.bin       SeaVGABIOS  }
 ├── c.img                 the hard disk the PC startup boots (C:)
 ├── disks/                floppy, hard-disk and CD images (.img, .ima, .vhd, .iso)
 ├── games/                game .zip files and folders, to use as D: or as a floppy
@@ -110,15 +107,13 @@ the file browser opens where your files are:
 ```
 
 The easy way to get there: copy the repo's [`sdcard/pico-386/`](sdcard/) folder to the card's
-root. It already has `roms/`, and `disks/` with the FreeDOS 1.3 install floppies, a FreeDOS hard
+root. It has `disks/` with the FreeDOS 1.3 install floppies, a FreeDOS hard
 disk, empty hard-disk and floppy images, a CD driver floppy and some tests.
 [`sdcard/README.md`](sdcard/README.md) says what each one is. Then copy
 `disks/freedos-hdd-32mb.img` to `/pico-386/c.img`, and the PC startup boots FreeDOS. `games/` and `share/` are yours to make.
 
 A few rules keep things working:
 
-- **Keep the BIOS in `/pico-386/roms/`.** Firmware v0.1.0 looked in `/roms/pc/`; it is still
-  checked, so either works. **Settings > BIOS folder** can point anywhere else.
 - **Name your hard disk `c.img`**, or pick another image as C: on the startup's drives screen.
 - **Keep file and folder names short.** The card is FAT32 and zips are unpacked under
   `/pico-386/.unzipped/`. Very long names are shortened, but short ones are easier to find in
@@ -128,7 +123,7 @@ A few rules keep things working:
 ```
 /pico-386/pc.ini           the PC startup, written with defaults the first time
 /pico-386/startN.ini       the startups made with "Create new startup"
-/pico-386/pico386.cfg      the frontend settings (volume, FPS meter, font size, last startup)
+/pico-386/pico386.cfg      the frontend settings (volume, FPS meter, font size, last startup, ...)
 /pico-386/.unzipped/       zips unpacked for use as drives, and what the PC saved in them
 /pico-386/.pico386-dN.tmp  a D: folder's pending writes while the PC runs
 /pico-386/snapshots/       snapshots, one folder per startup (sN.snp), and disks.gen
@@ -144,9 +139,10 @@ Snapshots taken before the move point at the old paths.
 Disk images are raw. A hard disk is a flat sector dump (a `.vhd` must be a *fixed* VHD), and a
 floppy is 160 KB to 2.88 MB. Guest writes go straight to the image on the card.
 
-The two BIOS files can live in another folder. **Settings > BIOS folder** opens a file browser:
-pick `bios.bin` there (the row says `OK` when `vgabios.bin` is next to it). Every startup uses
-that folder.
+To use another SeaBIOS build, put its `bios.bin` and/or `vgabios.bin` in `roms/` in the data
+folder (`/pico-386/roms/` unless Settings > Root path says otherwise): each file there replaces
+the built-in one. A `roms/` folder left from an older release holds the same
+files as the built-in ones, so it does no harm; it can be deleted.
 
 MS-DOS, Windows and games are not included; use your own copies.
 
@@ -205,7 +201,7 @@ while DOS runs, so you can go through a folder of game zips without restarting t
   the PC off. "Saving A:" shows while it writes.
 - The same folder can't be in two drives at once.
 
-**While it runs**, the in-game menu (**Ctrl-Esc**) has the same drive rows:
+**While it runs**, the in-game menu (**Ctrl-Esc** or **Ctrl-F1**) has the same drive rows:
 
 - **A:, B: and the CD** change immediately, like swapping a real disk, and DOS sees the new disk.
   This is how you feed a multi-disk installer.
@@ -245,8 +241,21 @@ So the startup comes back the same way next time. A floppy left in A: boots agai
 PC; eject it to boot from C:.
 
 **Settings** has the volume, the FPS meter, the font size for 80x25 text (4x12, which fills the
-screen, or 4x8) and the BIOS folder. The FPS line also shows the PC's speed in MIPS (millions of
-instructions per second). It reads low while DOS sits idle at a prompt.
+screen, or 4x8), and these:
+
+- **Disk activity** (off by default): the letters of the drives that hold something (A: B: C: D:,
+  and CD) at the top right of the screen, blinking red while the PC reads or writes them. Also in
+  the in-game menu.
+- **Root path**: the data folder, `/pico-386` by default. Startups, disks, snapshots and unpacked
+  zips live there, and the file browser opens there. Pick another folder on the card and the home
+  menu lists its startups (a folder with none gets a new `pc.ini`). `pico386.cfg` stays in
+  `/pico-386`.
+- **New startups**: what a new startup gets for the arrow keys' mode, the two mouse-button keys
+  and the "Shift for arrows" key (Arrows, Alt, Right Shift and F5 unless you change them). Each
+  startup can still change its own in-game.
+
+The FPS line also shows the PC's speed in MIPS (millions of instructions per second). It reads
+low while DOS sits idle at a prompt.
 
 **About** (home menu) shows the version and the credits: everyone whose work is in the firmware
 or on the SD card.
@@ -257,7 +266,7 @@ Every key goes to the PC except these:
 
 | Keys | What they do |
 |---|---|
-| **Ctrl-Esc** | the in-game menu: Resume, Reset, the drives, Save and Load snapshot, the arrows' mode, the mouse buttons, Ctrl+Alt+Del, Quit machine |
+| **Ctrl-Esc**, **Ctrl-F1** | the in-game menu: Resume, Reset, the drives, Save and Load snapshot, the arrows' mode, the mouse buttons, Ctrl+Alt+Del, Quit machine |
 | **Both Shifts together**, or **Ctrl-Tab** | the next mode for the arrows (see below) |
 | **Ctrl+Caps Lock** | zoom: a picture over 320x310 (Windows, 640x480 games) at 1:1, in a window that follows the mouse pointer |
 | **Ctrl+Alt+Del**, **Ctrl+Alt+Backspace** | restart the PC |
@@ -407,7 +416,7 @@ pico386/src/pc/           the PC: glue, keyboard, screen, startups, folder and z
 pico386/src/pc/tiny386/   the vendored emulator (see THIRD_PARTY.md)
 tools/                    font generator, PicoMultiLoader packaging, device remote control
 docs/screenshots/         the pictures above
-sdcard/                   a ready SD card: the BIOS, FreeDOS, empty disks and tests
+sdcard/                   a ready SD card: FreeDOS, empty disks and tests
 ```
 
 ## Third-party code
@@ -418,7 +427,7 @@ sdcard/                   a ready SD card: the BIOS, FreeDOS, empty disks and te
 | The OPL2 emulator (Adlib) | MAME's fmopl by Tatsuyuki Satoh, via DOSBox, QEMU and tiny386 | LGPL-2.1-or-later |
 | The .ini parser | [inih](https://github.com/benhoyt/inih) by Ben Hoyt | BSD-3-Clause |
 | The UI fonts | X11 misc-fixed, via FabGL and emu8 | public domain |
-| SeaBIOS and SeaVGABIOS (`sdcard/pico-386/roms/`, not in the firmware) | the tiny386 release | LGPL-3.0 |
+| SeaBIOS and SeaVGABIOS (built into the firmware, `pico386/src/pc/bios_rom.h`) | [SeaBIOS](https://github.com/coreboot/seabios) rel-1.17.0-20-g81ec9ec0, from the tiny386 release; a `bios.bin`/`vgabios.bin` in `roms/` of the data folder replaces it | LGPL-3.0 |
 | FreeDOS 1.3 and UDVD2.SYS (`sdcard/pico-386/disks/`) | [freedos.org](https://www.freedos.org/) | GPL and other free licenses |
 
 `THIRD_PARTY.md` has the details, and lists every change made to tiny386.

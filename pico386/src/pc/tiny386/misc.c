@@ -449,6 +449,7 @@ struct EMULINK {
 	/* pico-386: a drive holds either an image (fdd) or a folder floppy (fdf), which is read a
 	   sector at a time through fdbuf from byte fdpos */
 	PicoFolder *fdf[2];
+	uint32_t fdio[2];   /* transfers, for the disk activity letters */
 	uint32_t fdpos;
 	uint8_t fdbuf[512];
 #endif
@@ -460,6 +461,12 @@ struct EMULINK {
 PicoFolder *emulink_floppy_folder(EMULINK *e, int i)
 {
 	return i >= 0 && i < 2 ? e->fdf[i] : NULL;
+}
+
+int emulink_floppy_io(EMULINK *e, int i, uint32_t *count)
+{
+	*count = e->fdio[i & 1];
+	return FD_LOADED(e, i & 1) ? 1 : 0;
 }
 
 /* moves len bytes of the current transfer between buf and the folder floppy */
@@ -628,6 +635,7 @@ int emulink_data_write_string(void *s, uint8_t *buf, int size, int count)
 			if (len > e->dataleft)
 				break;
 #ifdef TINY386_PICO
+			e->fdio[e->args[0]]++;
 			if (e->fdf[e->args[0]]) {
 				if (fdf_io(e, buf, len, 1) != 0)
 					break;
@@ -662,6 +670,7 @@ int emulink_data_read_string(void *s, uint8_t *buf, int size, int count)
 			if (len > e->dataleft)
 				break;
 #ifdef TINY386_PICO
+			e->fdio[e->args[0]]++;
 			if (e->fdf[e->args[0]]) {
 				if (fdf_io(e, buf, len, 0) != 0)
 					break;

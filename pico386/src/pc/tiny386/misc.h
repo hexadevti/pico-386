@@ -25,6 +25,8 @@ int emulink_attach_floppy(EMULINK *e, int i, const char *filename);
 #ifdef TINY386_PICO
 /* pico-386: the folder floppy in drive i, or NULL (an image, or empty) */
 struct PicoFolder *emulink_floppy_folder(EMULINK *e, int i);
+/* 1 when drive i holds a disk, and its count of transfers in *count */
+int emulink_floppy_io(EMULINK *e, int i, uint32_t *count);
 #endif
 uint32_t emulink_status_read(void *s);
 void emulink_cmd_write(void *s, uint32_t val);

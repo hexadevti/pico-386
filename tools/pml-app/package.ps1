@@ -5,8 +5,8 @@
 #   powershell -File tools/pml-app/package.ps1 -Version 0.1.0 -SkipBuild    # package what is built
 #
 # Output: build-pml/pico-386/ and build-pml/pico-386-pml-v<ver>.zip. pico-386 is also the
-# emulator's data folder, so the zip carries the files git tracks under sdcard/pico-386/ (the BIOS,
-# the free disks, the tests): never MS-DOS, Windows or games, which are only on this computer.
+# emulator's data folder, so the zip carries the files git tracks under sdcard/pico-386/ (the free
+# disks, the tests): never MS-DOS, Windows or games, which are only on this computer.
 #
 # The version goes into app.ini and pico386/src/version.h (the boot splash shows it, and on the
 # RP2350 it is the UF2's binary_info, binfo_rp2350.c, which the loader's details screen reads). The P4 .bin's app descriptor version comes from the

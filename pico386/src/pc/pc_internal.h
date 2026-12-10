@@ -49,6 +49,12 @@ void pcvid_reset();                          // forget caches: the next frame is
 // fb is the guest framebuffer (T386_FB_W x T386_FB_H) the machine draws graphics modes into.
 bool pcvid_render(uint16_t *dst, const uint16_t *fb, uint32_t nowMs);
 void pcvid_span(int *y, int *h);                // the rows of dst the last render drew
+// Settings > Disk activity: the drives' letters top right, blinking red while used. _begin before
+// the frame is drawn builds the box; the P4/desktop put it into the back buffer with _overlay before
+// the push (LOWMEM's bands carry it by themselves); _end pushes it alone when it changed.
+void pcvid_disk_leds_begin(uint32_t nowMs);
+void pcvid_disk_leds_overlay(uint16_t *back);
+void pcvid_disk_leds_end();
 #if defined(EMU_WEB)
 // The browser: hands the guest screen at its own resolution to the page (hal_web_pc_frame), after
 // pcvid_render has refreshed fb. Text is drawn with the guest's font, 9 or 8 dots a cell.
@@ -69,6 +75,7 @@ bool pcprof_home(std::string &iniOut);
 const char *pcprof_title();                    // the name of the startup pcprof_home started, or ""
 // Settings rows hooks for the home menu (implemented in app.cpp).
 void pcprof_settings_menu();
+void pcprof_new_startup_menu();      // Settings > New startups: the keys a new startup gets
 
 // ---- pc_disks.cpp: disk images, the drive letters, Create a hard disk -------------------------
 enum DiskKind { DISK_NONE, DISK_FLOPPY, DISK_HARD, DISK_CD, DISK_FOLDER, DISK_ZIP };

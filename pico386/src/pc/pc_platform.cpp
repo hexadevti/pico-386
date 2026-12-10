@@ -13,6 +13,7 @@
 #include "../hal/hal.h"
 #include "pc_glue.h"
 #include "pc_folder.h"
+#include "bios_rom.h"
 #if defined(PICO386_LOWMEM)
 #include "pc_pagemem.h"
 #endif
@@ -243,7 +244,32 @@ void *bigmalloc(size_t size) {
   return track(size, true);
 }
 
+// A ROM built into the firmware (T386_BUILTIN_ROM "/bios.bin" or "/vgabios.bin"), copied from
+// flash into guest RAM like a file. -1 if the name is not one of them.
+static int loadBuiltinRom(void *phys_mem, const char *file, uint32_t addr, int backward) {
+  const size_t pre = strlen(T386_BUILTIN_ROM);
+  if (strncmp(file, T386_BUILTIN_ROM, pre)) return -1;
+  const char *name = strrchr(file, '/');
+  name = name ? name + 1 : file + pre;
+  const uint8_t *src;
+  uint32_t len;
+  if (!strcmp(name, "bios.bin")) { src = kBiosRom; len = sizeof kBiosRom; }
+  else if (!strcmp(name, "vgabios.bin")) { src = kVgaBiosRom; len = sizeof kVgaBiosRom; }
+  else return -1;
+  const uint32_t at = backward ? addr - len : addr;
+#if defined(PICO386_LOWMEM)
+  (void)phys_mem;
+  pm_write(at, src, len);
+#else
+  memcpy((uint8_t *)phys_mem + at, src, len);
+#endif
+  hal_log("load_rom: built-in %s, %lu bytes at 0x%05lx", name, (unsigned long)len, (unsigned long)at);
+  return (int)len;
+}
+
 int load_rom(void *phys_mem, const char *file, uint32_t addr, int backward) {
+  const int builtin = loadBuiltinRom(phys_mem, file, addr, backward);
+  if (builtin >= 0) return builtin;
   FILE *fp = fopen(file, "rb");
   if (!fp) {
     hal_log("load_rom: cannot open %s", file);

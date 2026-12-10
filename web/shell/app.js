@@ -306,8 +306,8 @@ async function migrateIdb() {
   }
 }
 
-// The files a new visitor starts with (web/build.py writes seed/index.json): the BIOS, and the
-// FreeDOS disk gzipped. Copied only where missing, so the visitor's own changes stay.
+// The files a new visitor starts with (web/build.py writes seed/index.json): the FreeDOS disk,
+// gzipped (the BIOS is built in). Copied only where missing, so the visitor's own changes stay.
 async function seed() {
   let list;
   try { const r = await fetch('seed/index.json', { cache: 'no-cache' }); if (!r.ok) return 0; list = await r.json(); } catch (e) { return 0; }

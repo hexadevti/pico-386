@@ -11,9 +11,21 @@ later version (see `LICENSE`). Everything vendored here is GPL-compatible.
 | OPL2 emulator (Adlib) | `pico386/src/pc/tiny386/fmopl.c`, `fmopl.h`, `fmopl_table.h` | The MAME fmopl 0.37a by Tatsuyuki Satoh, as relicensed in DOSBox/QEMU and carried by tiny386 | LGPL-2.1-or-later (header of `fmopl.c`) |
 | ini parser | `pico386/src/pc/tiny386/ini.c`, `ini.h` | inih by Ben Hoyt, via tiny386 | BSD-3-Clause (headers) |
 
-**Not in the firmware:** `bios.bin` (SeaBIOS) and `vgabios.bin` (SeaVGABIOS) are LGPL-3. They
-are taken unmodified from the tiny386 release tarball and go on the SD card. The user supplies
-them; they are not in this repo.
+| SeaBIOS and SeaVGABIOS (the PC's BIOS and VGA BIOS), built into the firmware | `pico386/src/pc/bios_rom.h` | `bios.bin` and `vgabios.bin` from the [tiny386](https://github.com/hchunhui/tiny386/releases) release tarball, unmodified: SeaBIOS `rel-1.17.0-20-g81ec9ec0-dirty`, built by tiny386's CI on 2026-10-18 | LGPL-3.0 |
+
+**SeaBIOS and SeaVGABIOS (2026-12-10).** They were files on the SD card until v0.4.0; now
+`tools/gen_bios.py` turns them into `bios_rom.h`, and `load_rom` (`pc_platform.cpp`) copies them
+into guest RAM from flash (`T386_BUILTIN_ROM` paths from `t386_start`). They run as a ROM image
+in the emulated PC and are not linked with pico-386's code. LGPL-3.0's terms for conveying them:
+- **Source:** SeaBIOS is at <https://github.com/coreboot/seabios> (SeaVGABIOS is its `vgasrc/`);
+  this build is commit `81ec9ec0` (20 commits after `rel-1.17.0`) with tiny386's build
+  configuration and changes, which are in tiny386's repository. Release zips should carry the
+  matching SeaBIOS source.
+- **Replacing them:** a `bios.bin` or `vgabios.bin` in `roms/` in the data folder on the card
+  (`/pico-386/roms/` unless Settings > Root path names another) is used
+  instead of the built-in one (each on its own), so a modified SeaBIOS needs no new firmware.
+  `python -I tools/gen_bios.py --extract dir` writes the built-in images back out.
+- The firmware's About screen names them and their license.
 
 ## Core selection (2026-10-18)
 
@@ -265,6 +277,15 @@ Changes, all made on 2026-10-18 and all marked `pico-386` or `TINY386_PICO` in t
     and the I/O and step functions take a NULL card as an empty slot, as the stub did. The MAC
     comes from `pcnet_guest_mac`.
   - Under `PICO386_LOWMEM` the whole file is compiled out and `ne2000_stub.c` is used instead.
+
+- **Disk activity counters (2026-12-10, for Settings > Disk activity):** each drive counts its
+  transfers, read through new accessors by `t386_disk_io` (pc_glue.c), which `pcvid_disk_leds`
+  compares between frames.
+  - `ide.c`: `IDEState.io_count`, bumped in `ide_sector_read`, `ide_sector_write_cb1` and before
+    each `cd_read_sector` in `ide_atapi_cmd_reply_end`. `ide_drive_io` (new, in `ide.h`) returns
+    whether the drive is there and holds something (a CD drive needs a disc) and its count.
+  - `misc.c`: `EMULINK.fdio[2]`, bumped by each floppy read or write through emulink.
+    `emulink_floppy_io` (new, in `misc.h`) returns whether the drive holds a disk and its count.
 
 ### The low-memory build (2026-10-27, for the RP2350)
 

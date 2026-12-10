@@ -34,7 +34,7 @@ bool exists(const std::string &p) {
 }
 
 bool writeText(const std::string &path, const char *text) {
-  makeDirs(sdPath("pico-386"));
+  makeDirs(dataPath(""));
   FILE *f = fopen(path.c_str(), "w");
   if (!f) {
     hal_log("cannot write %s", path.c_str());
@@ -48,9 +48,16 @@ bool writeText(const std::string &path, const char *text) {
 // The C: a new pc.ini starts with: the first of these on the card (the last two are the old DOS
 // and Windows machines' disks), else none.
 std::string defaultHardDisk() {
-  for (const char *n : { "pico-386/c.img", "pico-386/dos.img", "pico-386/win.img" })
-    if (exists(sdPath(n))) return n;
+  for (const char *n : { "c.img", "dos.img", "win.img" })
+    if (exists(dataPath(n))) return dataRel(n);
   return "";
+}
+
+// A new startup's drive lines: C: when there is a disk (defaultHardDisk), the rest commented out.
+std::string commentedDrives(const std::string &c) {
+  return (c.empty() ? ";hda = " + dataRel("c.img") + "\n" : "hda = " + c + "\n") +
+         ";fda = " + dataRel("boot.img") + "\n"
+         ";cdc = " + dataRel("cd.iso") + "\n";
 }
 
 // The one machine: a 386 with an FPU (gen = 4 only changes what CPUID reports) and as much RAM
@@ -69,10 +76,12 @@ std::string machineIni(const std::string &drives, const char *header) {
       "\n"
       "[pico]\n"
       "; the keyboard mouse (both Shifts or Ctrl+Tab): 0 arrows, 1 mouse, 2 both; saved when it changes\n"
-      "mouse = 0\n"
+      "mouse = " + std::to_string(g_settings.newMouse) + "\n"
       "; its button keys: alt rshift lshift ctrl space enter tab bs z x none (the in-game menu)\n"
-      "mouse_left = alt\n"
-      "mouse_right = rshift\n"
+      "mouse_left = " + g_settings.newMouseLeft + "\n"
+      "mouse_right = " + g_settings.newMouseRight + "\n"
+      "; the key that is Shift for the arrows (Shift for arrows, in the in-game menu); empty = off\n"
+      "shift_key = " + g_settings.newShiftKey + "\n"
       "; the name the home menu shows (Rename on the drives screen)\n"
       ";name = PC\n"
       "; cd: boot from the CD before C: (Boot from, on the drives screen)\n"
@@ -80,13 +89,11 @@ std::string machineIni(const std::string &drives, const char *header) {
 }
 
 std::string pcIni() {
-  const std::string p = sdPath("pico-386/pc.ini");
+  const std::string p = dataPath("pc.ini");
   if (!exists(p)) {
     hal_log("writing the default %s", p.c_str());
     const std::string c = defaultHardDisk();
-    const std::string drives = (c.empty() ? std::string(";hda = pico-386/c.img\n") : "hda = " + c + "\n") +
-        ";fda = pico-386/boot.img\n"
-        ";cdc = pico-386/cd.iso\n";
+    const std::string drives = commentedDrives(c);
     writeText(p, machineIni(drives, "; pico-386 PC. tiny386's .ini keys; paths are relative to the SD card root.\n").c_str());
   }
   return p;
@@ -109,7 +116,7 @@ std::vector<Startup> listStartups() {
   std::vector<Startup> v;
   const std::string pc = pcIni();
   v.push_back({ pc, "pc.ini", startupName(pc) });
-  const std::string dir = sdPath("pico-386");
+  const std::string dir = dataPath("");
   std::vector<Startup> more;
   if (DIR *d = opendir(dir.c_str())) {
     while (dirent *e = readdir(d)) {
@@ -143,13 +150,11 @@ std::string createStartup() {
   if (!askName("Create new startup", name)) return "";
   std::string ini;
   for (int i = 1; i < 1000; i++) {
-    ini = sdPath(("pico-386/start" + std::to_string(i) + ".ini").c_str());
+    ini = dataPath("start" + std::to_string(i) + ".ini");
     if (!exists(ini)) break;
   }
   const std::string c = defaultHardDisk();
-  const std::string drives = (c.empty() ? std::string(";hda = pico-386/c.img\n") : "hda = " + c + "\n") +
-      ";fda = pico-386/boot.img\n"
-      ";cdc = pico-386/cd.iso\n";
+  const std::string drives = commentedDrives(c);
   if (!writeText(ini, machineIni(drives, "; a pico-386 startup. tiny386's .ini keys; paths are relative to the SD card root.\n").c_str()) ||
       !pcini_set_in(ini, "pico", "name", name)) {
     ui::message("Error", "Cannot write the startup (card full?)", 2000);
@@ -201,6 +206,54 @@ static bool openStartup(const Startup &st, std::string &iniOut) {
   }
 }
 
+// Settings > New startups: the keyboard mouse's mode, its button keys and the key that is Shift for
+// the arrows that "Create new startup" (and a new pc.ini) writes into the startup's [pico] section;
+// each startup then keeps its own (the in-game menu). The labels come from pc_keymap, whose state
+// is free to borrow here: no PC runs on the home menu, and pc_loadRom sets it from the .ini.
+void pcprof_new_startup_menu() {
+  enum { ROW_MODE, ROW_LEFT, ROW_RIGHT, ROW_SHIFT, ROWS };
+  pckbd_set_mouse_button(0, g_settings.newMouseLeft.c_str());
+  pckbd_set_mouse_button(1, g_settings.newMouseRight.c_str());
+  pckbd_set_shift_key_name(g_settings.newShiftKey.c_str());
+  int sel = 0;
+  ui::Screen scr;
+  scr.title = "New startups";
+  scr.subtitle = "What Create new startup gives a startup";
+  scr.hints = "<>|Change;Esc|Back";
+  for (;;) {
+    const ui::Item items[ROWS] = {
+      { "Arrows (both Shifts)", pckbd_mouse_mode_name(g_settings.newMouse), ui::ICON_PAD, nullptr, -1, true },
+      { "Mouse left button", pckbd_mouse_button_label(0), ui::ICON_PAD, nullptr, -1, true },
+      { "Mouse right button", pckbd_mouse_button_label(1), ui::ICON_PAD, nullptr, -1, true },
+      { "Shift for arrows", pckbd_shift_key_label(), ui::ICON_PAD, nullptr, -1, false },
+    };
+    const uint8_t k = ui::list(scr, items, ROWS, &sel);
+    if (k == KEY_ESC || k == KEY_BACKSPACE) break;
+    const int dir = k == KEY_LEFT ? -1 : 1;
+    if (sel == ROW_MODE) {
+      g_settings.newMouse = (g_settings.newMouse + (dir < 0 ? 2 : 1)) % 3;
+    } else if (sel == ROW_LEFT || sel == ROW_RIGHT) {
+      const int b = sel - ROW_LEFT;
+      pckbd_next_mouse_button(b, dir);
+      (b ? g_settings.newMouseRight : g_settings.newMouseLeft) = pckbd_mouse_button(b);
+    } else if (sel == ROW_SHIFT && k == KEY_ENTER) {
+      // As the in-game row: waits for the key (Esc = off), straight from the keyboard so PgUp
+      // does not go to the loader.
+      ui::message("Shift for arrows", "Press the key to use as Shift (Esc: off)");
+      uint8_t key = 0;
+      for (;;) {
+        KeyEvent ev;
+        if (!hal_key_poll(&ev)) { hal_delay(10); continue; }
+        if (ev.state != KEYSTATE_PRESSED) continue;
+        if (ev.code == KEY_ESC || pckbd_shift_key_ok(ev.code)) { key = ev.code; break; }
+      }
+      pckbd_set_shift_key(key == KEY_ESC ? 0 : key);
+      g_settings.newShiftKey = pckbd_shift_key_name();
+    }
+  }
+  pckbd_reset();
+}
+
 // The About screen: the version and everyone whose work is in the firmware or on the card
 // (README's and THIRD_PARTY.md's tables). A selected row's long text scrolls by itself.
 static void aboutMenu() {
@@ -216,7 +269,7 @@ static void aboutMenu() {
     { "inih", nullptr, ui::ICON_GEAR, "The .ini parser, by Ben Hoyt, BSD-3-Clause" },
     { "UI fonts", nullptr, ui::ICON_GEAR, "X11 misc-fixed 6x10 and 7x13, via FabGL and emu8, public domain" },
     { "SeaBIOS and SeaVGABIOS", nullptr, ui::ICON_LOAD,
-      "The BIOS on the SD card (from the tiny386 release), LGPL-3.0" },
+      "The BIOS, built in: rel-1.17.0-20-g81ec9ec0 from tiny386 (seabios.org, github.com/hchunhui/tiny386), LGPL-3.0. A bios.bin or vgabios.bin in roms/ of the data folder replaces it" },
     { "FreeDOS 1.3 and UDVD2.SYS", nullptr, ui::ICON_LOAD,
       "The free DOS and CD driver on the SD card (freedos.org), GPL" },
 #if defined(BOARD_PICOCALC_P4)

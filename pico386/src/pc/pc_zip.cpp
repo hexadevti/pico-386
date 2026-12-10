@@ -512,7 +512,7 @@ std::vector<std::string> pczip_images(const std::string &dir) {
 }
 
 std::string pczip_set_dir(const std::string &path) {
-  const std::string top = sdPath("pico-386/.unzipped") + "/";
+  const std::string top = dataPath(".unzipped") + "/";
   if (path.size() <= top.size() || strncasecmp(path.c_str(), top.c_str(), top.size())) return "";
   const size_t end = path.find('/', top.size());
   return end == std::string::npos ? "" : path.substr(0, end);
@@ -555,7 +555,7 @@ extern "C" int pczip_folder(const char *zip, char *out, size_t outSize) {
   base = shortName(base);
   while (!base.empty() && (base.back() == ' ' || base.back() == '.')) base.pop_back();   // not on FAT
   if (base.empty()) base = "zip";
-  const std::string dir = sdPath(("pico-386/.unzipped/" + base).c_str());
+  const std::string dir = dataPath(".unzipped/" + base);
   if ((size_t)snprintf(out, outSize, "%s", dir.c_str()) >= outSize) return -1;
 
   char id[512];

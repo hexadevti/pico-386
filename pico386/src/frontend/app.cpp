@@ -47,7 +47,7 @@ static uint32_t padBit(uint8_t code) {
 // ------------------------------------------------------------------------------------------------
 // settings rows shared by the home and in-game menus
 // ------------------------------------------------------------------------------------------------
-enum SettingRow { ROW_VOLUME, ROW_FRAMESKIP, ROW_FPS, ROW_FONT };
+enum SettingRow { ROW_VOLUME, ROW_FRAMESKIP, ROW_FPS, ROW_FONT, ROW_DISKS };
 
 // Returns true when the key changed the row's setting.
 static bool adjustSetting(int row, uint8_t key) {
@@ -62,6 +62,7 @@ static bool adjustSetting(int row, uint8_t key) {
     case ROW_FRAMESKIP: g_settings.frameskip = (g_settings.frameskip + d + 4) % 4; return true;
     case ROW_FPS: g_settings.showFps = !g_settings.showFps; return true;
     case ROW_FONT: g_settings.fontSize ^= 1; return true;
+    case ROW_DISKS: g_settings.diskLeds = !g_settings.diskLeds; return true;
   }
   return false;
 }
@@ -80,33 +81,29 @@ static int settingItems(const EmuCore &core, ui::Item *out, int *rowOf) {
   out[n++] = { "Show FPS", g_settings.showFps ? "On" : "Off", ui::ICON_CHART, nullptr, -1, true };
   rowOf[n] = ROW_FONT;   // 80x25 text cells; pc_video picks it up on the next frame
   out[n++] = { "Font size", kFontSizeNames[g_settings.fontSize], ui::ICON_PAD, nullptr, -1, true };
+#if !defined(EMU_WEB)   // the page shows the PC's own picture, which has no room for them
+  if (core.selfPaced) {
+    rowOf[n] = ROW_DISKS;   // pc_video draws them over the picture's top right corner
+    out[n++] = { "Disk activity", g_settings.diskLeds ? "On" : "Off", ui::ICON_SAVE, nullptr, -1, true };
+  }
+#endif
   return n;
 }
 
-// Only bios.bin is offered; the tag says whether vgabios.bin sits beside it.
-static bool acceptBios(const std::string &path, std::string &tag) {
-  const size_t s = path.find_last_of('/');
-  if (strcasecmp(path.c_str() + s + 1, "bios.bin")) return false;
-  FILE *f = fopen((path.substr(0, s) + "/vgabios.bin").c_str(), "rb");
-  tag = f ? "OK" : "NO VGABIOS";
-  if (f) fclose(f);
-  return true;
-}
-
-// Browses for bios.bin and keeps its folder (relative to the card root) as the BIOS folder.
-static void chooseBiosDir(const EmuCore &core) {
-  const std::string start = sdPath(g_settings.biosDir.c_str());
+// Settings > Root path: browses for the data folder (startups, disks, snapshots), kept relative to
+// the card root. The home menu lists the startups of the new folder at once; one with none gets a
+// new pc.ini there.
+static void chooseDataDir(const EmuCore &core) {
+  const std::string start = dataPath("");
   BrowseOpts o;
-  o.title = "Choose bios.bin";
-  o.accept = acceptBios;
-  o.exts = ".bin";
+  o.title = "Root path";
+  o.pickDir = true;
   o.startDir = start.c_str();
   std::string path;
   if (!browseRom(core, path, &o)) return;
   const std::string root = hal_sd_root();
-  std::string dir = path.substr(0, path.find_last_of('/'));
-  dir = dir.size() > root.size() ? dir.substr(root.size() + 1) : std::string();
-  g_settings.biosDir = dir;
+  g_settings.dataDir = path.size() > root.size() ? path.substr(root.size() + 1) : std::string();
+  while (!g_settings.dataDir.empty() && g_settings.dataDir.back() == '/') g_settings.dataDir.pop_back();
 }
 
 static void settingsMenu(const EmuCore &core) {
@@ -116,19 +113,25 @@ static void settingsMenu(const EmuCore &core) {
   scr.subtitle = "Saved to /pico-386/pico386.cfg";
   scr.hints = "<>|Change;Esc|Back";
   for (;;) {
-    ui::Item items[6];
-    int rowOf[6];
+    ui::Item items[8];
+    int rowOf[8];
     int n = settingItems(core, items, rowOf);
-    // BIOS folder: home menu only, it takes effect at the next power-on
-    const std::string biosShown = "/" + g_settings.biosDir;
-    const int biosRow = n;
-    items[n++] = { "BIOS folder", biosShown.c_str(), ui::ICON_FOLDER, nullptr, -1, false };
+#if defined(EMU_WEB)
+    const int rootRow = -1;   // the page's Files screen knows only /pico-386
+#else
+    const std::string rootShown = "/" + g_settings.dataDir;
+    const int rootRow = n;
+    items[n++] = { "Root path", rootShown.c_str(), ui::ICON_FOLDER, "Startups, disks, snapshots" };
+#endif
+    const int newRow = n;   // what "Create new startup" writes into a startup's [pico] section
+    items[n++] = { "New startups", nullptr, ui::ICON_PAD, "Arrows, mouse buttons, Shift for arrows" };
     const int netRow = hal_net_available() ? n : -1;   // the RP2350 has no radio
     if (netRow >= 0)
       items[n++] = { "Network", !g_settings.netOn ? "Off" : netBlocked() ? "No RAM" : "On", ui::ICON_CHART };
     const uint8_t k = ui::list(scr, items, n, &sel);
     if (k == KEY_ESC || k == KEY_BACKSPACE) break;
-    if (sel == biosRow) { if (k == KEY_ENTER) chooseBiosDir(core); continue; }
+    if (sel == rootRow) { if (k == KEY_ENTER) chooseDataDir(core); continue; }
+    if (sel == newRow) { if (k == KEY_ENTER) pcprof_new_startup_menu(); continue; }
     if (sel == netRow) { if (k == KEY_ENTER) netMenu(); continue; }
     adjustSetting(rowOf[sel], k == KEY_ENTER ? KEY_RIGHT : k);
   }
@@ -149,12 +152,12 @@ static std::string baseNoExt(const std::string &rom) {
 }
 
 static std::string statePath(const std::string &rom) {
-  return sdPath("pico-386/states/") + baseNoExt(rom) + ".st0";
+  return dataPath("states/") + baseNoExt(rom) + ".st0";
 }
 
 static bool saveState(const EmuCore &core, const std::string &rom) {
   if (!core.saveState) return false;
-  makeDirs(sdPath("pico-386/states"));
+  makeDirs(dataPath("states"));
   const std::string p = statePath(rom);
   FILE *f = fopen(p.c_str(), "wb");
   if (!f) return false;
@@ -211,7 +214,7 @@ static MenuResult gameMenu(const EmuCore &core, const std::string &rom) {
       }
     }
     items[n] = { "Reset", nullptr, ui::ICON_RESET }; kind[n++] = K_RESET;
-    int rowOf[4];
+    int rowOf[8];   // settingItems' rows (5 with Disk activity: 4 overran the stack on the device)
     const int s = settingItems(core, items + n, rowOf);
     for (int i = 0; i < s; i++) { kind[n + i] = K_SETTING; arg[n + i] = rowOf[i]; }
     n += s;
@@ -298,7 +301,7 @@ static void runGame(const EmuCore &core, const std::string &rom) {
       }
       if (ev.code == KEY_CTRL) ctrl = down;             // and falls through: the guest sees Ctrl too
       if (ev.state == KEYSTATE_PRESSED && ctrl) {
-        if (ev.code == KEY_ESC) { menu = true; continue; }
+        if (ev.code == KEY_ESC || ev.code == KEY_F1) { menu = true; continue; }   // F1: the user asked
         if (ev.code == KEY_PGUP) hal_reboot_to_loader();
         if (ev.code == KEY_F8) hal_reboot();
       }

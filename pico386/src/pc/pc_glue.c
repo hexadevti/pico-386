@@ -76,6 +76,16 @@ static const char *join(const char *dir, const char *name) {
   return full;
 }
 
+// bios_dir/name under sd_root if that file is there, else T386_BUILTIN_ROM name (load_rom then
+// copies the image built into the firmware, bios_rom.h).
+static const char *bios_file(const char *bios_dir, const char *sd_root, const char *name) {
+  if (bios_dir && bios_dir[0]) {
+    const char *p = resolve(join(bios_dir, name), sd_root);
+    if (file_exists(p)) return p;
+  }
+  return join(T386_BUILTIN_ROM, name);
+}
+
 // A floppy as emulink takes it: an image or a folder as it is, a zip as the folder it unpacks to,
 // or as its first disk when it holds floppy images. T386_FD_* on failure.
 static int floppy_source(const char *path, char *out, size_t n) {
@@ -125,8 +135,6 @@ int t386_start(const char *ini_path, const char *sd_root, const char *bios_dir, 
   if (conf.vga_mem_size < 256 * 1024) conf.vga_mem_size = 256 * 1024;
   // A snapshot is loaded into a machine with its own amount of RAM, not with what fits now.
   if (mem_limit > 0 && conf.mem_size > mem_limit) conf.mem_size = mem_limit;
-  conf.bios = join(bios_dir, "bios.bin");
-  conf.vga_bios = join(bios_dir, "vgabios.bin");
   conf.enable_serial = 0;
   conf.linuxstart = conf.kernel = conf.initrd = conf.cmdline = NULL;
 
@@ -137,9 +145,10 @@ int t386_start(const char *ini_path, const char *sd_root, const char *bios_dir, 
     conf.iscd[2] = 1;
   }
 
-  conf.bios = resolve(conf.bios, sd_root);
-  conf.vga_bios = resolve(conf.vga_bios, sd_root);
-  int ok = check_file(conf.bios) && check_file(conf.vga_bios);
+  // The BIOS folder's files when it has them, else the images built into the firmware.
+  conf.bios = bios_file(bios_dir, sd_root, "bios.bin");
+  conf.vga_bios = bios_file(bios_dir, sd_root, "vgabios.bin");
+  int ok = 1;
   for (int i = 0; ok && i < 4; i++) {
     conf.disks[i] = resolve(conf.disks[i], sd_root);
     // A zip is a folder disk: the folder it unpacks to (pc_zip.cpp).
@@ -351,6 +360,7 @@ uint32_t t386_instructions() {
   return s_pc ? (uint32_t)cpui386_get_cycle(s_pc->cpu) : 0;
 }
 
+
 // The timer's health, for the heartbeat: channel 0's reload value, how many periods its IRQs are
 // behind the clock, IRQ0s raised, and IRQ0s that found the last one still pending (lost).
 extern uint32_t pit_irq0_fired, pic_irq0_merged;
@@ -501,6 +511,18 @@ int t386_swap_floppy(int drive, const char *path) {
 
 int t386_floppy_dirty(int drive) {
   return s_pc && drive >= 0 && drive < 2 && pfolder_is_dirty(emulink_floppy_folder(s_pc->emulink, drive));
+}
+
+unsigned t386_disk_io(uint32_t counts[5]) {
+  unsigned mask = 0;
+  if (!s_pc) return 0;
+  for (int i = 0; i < 5; i++) counts[i] = 0;
+  for (int i = 0; i < 2; i++)
+    if (s_pc->emulink && emulink_floppy_io(s_pc->emulink, i, &counts[i])) mask |= 1u << i;
+  for (int i = 0; i < 2; i++)
+    if (ide_drive_io(s_pc->ide, i, &counts[2 + i])) mask |= 4u << i;
+  if (ide_drive_io(s_pc->ide2, 0, &counts[4])) mask |= 16u;
+  return mask;
 }
 
 void t386_change_cd(int ide_drive, const char *path) {

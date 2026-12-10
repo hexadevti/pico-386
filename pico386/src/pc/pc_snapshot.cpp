@@ -43,7 +43,7 @@ constexpr char kMagic[8] = { 'P', '3', '8', '6', 'S', 'N', 'P', '1' };
 constexpr size_t kMaxIni = 16384;
 std::string s_pending;                 // the snapshot pc_loadRom restores next
 
-std::string genFile() { return sdPath("pico-386/snapshots/disks.gen"); }
+std::string genFile() { return dataPath("snapshots/disks.gen"); }
 
 #if defined(BOARD_PICOCALC_P4)
 constexpr char kHardware[] = "p4";
@@ -61,7 +61,7 @@ std::string snapDir(const std::string &ini) {
   std::string base = ini.substr(ini.find_last_of('/') + 1);
   const size_t dot = base.find_last_of('.');
   if (dot != std::string::npos) base.resize(dot);
-  return sdPath(("pico-386/snapshots/" + std::string(kHardware) + "/" + base).c_str());
+  return dataPath("snapshots/" + std::string(kHardware) + "/" + base);
 }
 
 // The card's paths are written relative to its root, as in the .ini files.
@@ -224,7 +224,7 @@ extern "C" void pcsnap_touch(const char *path) {
     else out += line + "\n";
   }
   out += std::to_string(gen + 1) + " " + rel + "\n";
-  makeDirs(sdPath("pico-386/snapshots"));
+  makeDirs(dataPath("snapshots"));
   FILE *f = fopen(genFile().c_str(), "wb");
   if (!f) return;
   fputs(out.c_str(), f);

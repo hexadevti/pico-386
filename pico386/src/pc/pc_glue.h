@@ -36,9 +36,11 @@ enum T386Error {
 
 // Builds the machine an .ini describes (tiny386's own keys: [pc] mem_size, vga_mem_size,
 // hda..hdd, cda..cdd, fda, fdb, fill_cmos; [cpu] gen, fpu). Relative paths are taken from
-// sd_root. The BIOS is always bios_dir/bios.bin and bios_dir/vgabios.bin (the Settings choice):
-// the .ini's bios/vga_bios keys are ignored, so .ini files written before the setting follow it.
+// sd_root. The BIOS is bios_dir/bios.bin and bios_dir/vgabios.bin (the Settings choice) where they
+// exist, and otherwise the images built into the firmware; bios_dir may be NULL or "" (built-in).
+// The .ini's bios/vga_bios keys are ignored, so .ini files written before the setting follow it.
 // fb is T386_FB_W x T386_FB_H RGB565 and must outlive the machine.
+#define T386_BUILTIN_ROM "builtin:"   // a ROM path load_rom takes from bios_rom.h, not a file
 int  t386_start(const char *ini_path, const char *sd_root, const char *bios_dir, uint16_t *fb);
 const char *t386_error_file();
 void t386_stop();                       // closes the disk images and frees the whole machine
@@ -116,6 +118,9 @@ enum {
 int  t386_swap_floppy(int drive, const char *path);
 int  t386_floppy_dirty(int drive);      // a folder floppy the guest has written to
 void t386_change_cd(int ide_drive, const char *path);  // 0..3 = primary master .. secondary slave
+// Disk activity (Settings > Disk activity): bit i set for each drive holding something, i = 0 A:,
+// 1 B:, 2 C:, 3 D:, 4 the CD, and in counts[i] its transfers so far (a change = it was used).
+unsigned t386_disk_io(uint32_t counts[5]);
 
 // Snapshots (pc_snapshot.cpp writes the file around these): the whole machine, guest RAM and
 // VRAM, at the end of a step. Loading needs the machine t386_start built from the snapshot's own

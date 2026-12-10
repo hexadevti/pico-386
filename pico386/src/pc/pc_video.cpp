@@ -37,6 +37,11 @@ namespace {
 
 constexpr int kOutH = SCREEN_W * 3 / 4;        // 240: every graphics mode is shown 4:3
 constexpr int kMaxCellW = 8, kMaxCellH = 16;
+// Settings > Disk activity's box (the section at the end of the file)
+constexpr int kLedH = 10, kLedHoldMs = 200, kLedBlinkMs = 60, kLedMaxW = 5 * 8 + 4 * 3 + 4;
+const char *const kLedName[5] = { "A:", "B:", "C:", "D:", "CD" };
+void ledOverlay(uint16_t *rows, int y0, int n);   // copies the box into rows y0.. of the screen
+
 constexpr int kZoomH = SCREEN_H - 10;          // 310: the zoom's rows, above the FPS meter
 
 // Where the graphics picture goes on the panel: scaled to SCREEN_W x kOutH in the middle, or,
@@ -58,6 +63,7 @@ struct Geo {
   }
 };
 Geo s_geo;                                     // the last picture's
+bool s_ledForce = true;                        // the disk letters go again at the next draw
 // The pointer as last found drawn in a picture of seenW x seenH (syncPointer). The window centres
 // on it rather than on the estimate, which runs ahead of what the guest has drawn by the moves it
 // has not taken yet (up to 24 px on the P4), so the window jumped ahead and back every frame.
@@ -268,8 +274,9 @@ uint16_t s_rowCur[SCREEN_W], s_rowPend[SCREEN_W];
 
 void flushBand() {
   if (s_bandRows) {
+    thumbRows(s_geo.top + s_bandY0, s_band, s_bandRows);   // before the letters go on
+    ledOverlay(s_band, s_geo.top + s_bandY0, s_bandRows);
     hal_panel_push(0, SCREEN_Y0 + s_geo.top + s_bandY0, SCREEN_W, s_bandRows, s_band, SCREEN_W);
-    thumbRows(s_geo.top + s_bandY0, s_band, s_bandRows);
   }
   s_bandY0 += s_bandRows;
   s_bandRows = 0;
@@ -562,8 +569,9 @@ bool renderText(uint16_t *dst, const VGAPicoInfo &in, uint32_t nowMs, bool force
       }
     }
 #if defined(PICO386_LOWMEM)
+    thumbRows(y0 + y * ch, s_band, ch);          // before the letters go on
+    ledOverlay(s_band, y0 + y * ch, ch);
     hal_panel_push(0, SCREEN_Y0 + y0 + y * ch, SCREEN_W, ch, s_band, SCREEN_W);
-    thumbRows(y0 + y * ch, s_band, ch);
 #endif
   }
   return true;
@@ -679,6 +687,7 @@ void pcvid_reset() {
   s_fontHash = 0;
   s_textHash = 0;
   s_gfxFull = true;
+  s_ledForce = true;
 }
 
 void pcvid_span(int *y, int *h) {
@@ -879,4 +888,100 @@ bool pcvid_thumb(const uint16_t *frame, void (*row)(void *, const uint16_t *), v
 #endif
   thumbEnd();
   return true;
+}
+
+// ---- Settings > Disk activity -------------------------------------------------------------------
+// The letters of the drives that hold something (A: B: C: D:, and CD), in the 4x8 text font at the
+// top right, dim while idle and blinking red while the guest uses them. pcvid_disk_leds_begin
+// builds the box before the frame is drawn, and every outgoing row over it carries it (the P4's
+// back buffer through pcvid_disk_leds_overlay, LOWMEM's bands through ledOverlay), so the picture
+// never covers it on the panel: pushing it after the picture's push made it flicker each frame.
+// pcvid_disk_leds_end pushes the box on its own only when it changed. A 4:3 picture leaves it its
+// black border; text and the zoom lose the corner under it.
+namespace {
+uint32_t s_ledCount[5], s_ledUntil[5], s_ledFrom[5];
+unsigned s_ledMask, s_ledLit, s_ledNewMask, s_ledNewLit;
+int s_ledW;                                    // the width last pushed, 0 = none on the panel
+int s_ledNewW, s_ledPushW;                     // this frame's box, and its width with what it clears
+uint16_t s_ledBuf[kLedH * kLedMaxW];
+
+uint16_t ledShade(uint16_t c, int cov) {       // c at coverage 0..3 over black
+  const int r = (c >> 11) * cov / 3, g = ((c >> 5) & 63) * cov / 3, b = (c & 31) * cov / 3;
+  return (uint16_t)(r << 11 | g << 5 | b);
+}
+
+void ledOverlay(uint16_t *rows, int y0, int n) {
+  if (s_ledPushW <= 0) return;
+  for (int y = std::max(y0, 0); y < std::min(y0 + n, kLedH); y++)
+    memcpy(rows + (y - y0) * SCREEN_W + SCREEN_W - s_ledPushW, s_ledBuf + y * s_ledPushW,
+           s_ledPushW * 2);
+}
+} // namespace
+
+void pcvid_disk_leds_begin(uint32_t nowMs) {
+  s_ledPushW = 0;
+  if (!g_settings.diskLeds) {
+    if (s_ledW) {                              // turned off: clear the box, redraw what was under it
+      memset(s_ledBuf, 0, sizeof s_ledBuf);
+      hal_display_push(SCREEN_W - s_ledW, 0, s_ledW, kLedH, s_ledBuf, s_ledW);
+      s_ledW = 0;
+      pcvid_reset();
+      s_ledForce = false;
+    }
+    return;
+  }
+  uint32_t counts[5];
+  const unsigned mask = t386_disk_io(counts);
+  unsigned lit = 0;
+  for (int i = 0; i < 5; i++) {
+    if (!(mask >> i & 1)) { s_ledUntil[i] = 0; s_ledCount[i] = counts[i]; continue; }
+    if (counts[i] != s_ledCount[i]) {          // used since the last look: lit for kLedHoldMs more
+      s_ledCount[i] = counts[i];
+      if (!s_ledUntil[i]) s_ledFrom[i] = nowMs;  // blinking starts lit
+      s_ledUntil[i] = (nowMs + kLedHoldMs) | 1;
+    }
+    if (s_ledUntil[i] && (int32_t)(nowMs - s_ledUntil[i]) >= 0) s_ledUntil[i] = 0;
+    if (s_ledUntil[i] && !((nowMs - s_ledFrom[i]) / kLedBlinkMs & 1)) lit |= 1u << i;
+  }
+  int n = 0;
+  for (int i = 0; i < 5; i++) n += mask >> i & 1;
+  const int w = n ? n * 8 + (n - 1) * 3 + 4 : 0;
+  const int pushW = std::max(w, mask == s_ledMask ? 0 : s_ledW);   // a narrower box clears the old
+  s_ledNewMask = mask;
+  s_ledNewLit = lit;
+  s_ledNewW = w;
+  s_ledPushW = pushW;
+  if (pushW <= 0) return;
+  memset(s_ledBuf, 0, sizeof s_ledBuf);
+  int x = pushW - w + 2;
+  for (int i = 0; i < 5; i++) {
+    if (!(mask >> i & 1)) continue;
+    const uint16_t c = lit >> i & 1 ? 0xF945 : 0x6BB2;   // red, else grey-blue
+    for (const char *t = kLedName[i]; *t; t++, x += 4)
+      for (int r = 0; r < 8; r++) {
+        const uint8_t bits = kFont4x8[(uint8_t)*t][r];
+        for (int px = 0; px < 4; px++) {
+          const int cov = bits >> (6 - 2 * px) & 3;
+          if (cov) s_ledBuf[(1 + r) * pushW + x + px] = ledShade(c, cov);
+        }
+      }
+    x += 3;
+  }
+}
+
+void pcvid_disk_leds_overlay(uint16_t *back) {
+  ledOverlay(back, 0, kLedH);
+}
+
+void pcvid_disk_leds_end() {
+  if (!g_settings.diskLeds) return;
+  const int w = s_ledNewW;
+  const bool changed = s_ledNewMask != s_ledMask || s_ledNewLit != s_ledLit || w != s_ledW;
+  if ((changed || s_ledForce) && s_ledPushW > 0)   // the same pixels the frame carried: no flicker
+    hal_display_push(SCREEN_W - s_ledPushW, 0, s_ledPushW, kLedH, s_ledBuf, s_ledPushW);
+  if (w < s_ledW) pcvid_reset();               // the picture comes back where the box was
+  s_ledForce = false;
+  s_ledW = w;
+  s_ledMask = s_ledNewMask;
+  s_ledLit = s_ledNewLit;
 }

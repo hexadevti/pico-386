@@ -5,7 +5,6 @@ Copy `pico-386/` to the root of the PicoCalc's SD card (FAT32), then add your ow
 this folder as its SD card.
 
 ```
-pico-386/roms/bios.bin, vgabios.bin  SeaBIOS and SeaVGABIOS (LGPL-3.0, see roms/README.txt)
 pico-386/disks/
   freedos/x86BOOT.img            FreeDOS 1.3 FloppyEdition (1.44 MB): the boot floppy...
   freedos/x86DSK01..05.img       ...and the five install disks
@@ -54,5 +53,4 @@ disk images go in `pico-386/`, and a game's folder or `.zip` can be used as D: d
 - FreeDOS 1.3: GPL and other free licenses (see the `DOC` folders on the disks, and
   [freedos.org](https://www.freedos.org/)).
 - UDVD2.SYS: by Jack R. Ellis, as distributed with FreeDOS.
-- The BIOS files: LGPL-3.0.
 - The empty images and the tests: made for pico-386, GPL-2.0-or-later like the rest of it.

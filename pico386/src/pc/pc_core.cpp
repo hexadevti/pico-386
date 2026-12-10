@@ -90,16 +90,8 @@ bool pc_init() {
   return s_fb != nullptr;
 }
 
-// The BIOS folder to use: the one in Settings, else the two defaults. v0.1.0 kept the BIOS in
-// /roms/pc and saved that in pico386.cfg; the repo's sdcard/ now has it in /pico-386/roms.
-static const char *biosDir() {
-  const char *const dirs[] = { g_settings.biosDir.c_str(), "pico-386/roms", "roms/pc" };
-  for (const char *d : dirs) {
-    const std::string p = std::string(hal_sd_root()) + "/" + d + "/bios.bin";
-    if (FILE *f = fopen(p.c_str(), "rb")) { fclose(f); return d; }
-  }
-  return dirs[0];
-}
+// The BIOS is built into the firmware (bios_rom.h). A bios.bin or vgabios.bin in the data folder's
+// roms/ takes its place, so a rebuilt SeaBIOS needs no new firmware (LGPL-3, THIRD_PARTY.md).
 
 bool pc_loadRom(const char *ini) {
   s_error[0] = 0;
@@ -113,7 +105,7 @@ bool pc_loadRom(const char *ini) {
   }
   const long snapRam = snap.empty() ? 0 : pcsnap_ram(snap);
   if (snapRam > 0) t386_limit_mem(snapRam);
-  const int r =t386_start(ini, hal_sd_root(), biosDir(), s_fb);
+  const int r =t386_start(ini, hal_sd_root(), dataRel("roms").c_str(), s_fb);
   if (r != T386_OK) {
     const char *f = t386_error_file();
     const char *root = hal_sd_root();
@@ -241,7 +233,9 @@ void audioHook(int written) {
 // The drawing job (core 0 on the P4).
 void drawJob(void *) {
 #if defined(PICO386_LOWMEM)
-  pcvid_render(nullptr, s_fb, hal_millis());   // pushes to the panel itself, in bands
+  pcvid_disk_leds_begin(hal_millis());
+  pcvid_render(nullptr, s_fb, hal_millis());   // pushes itself, in bands, with the disk letters
+  pcvid_disk_leds_end();
   return;
 #endif
   if (!hal_video_ready()) return;
@@ -259,10 +253,14 @@ void drawJob(void *) {
   pcvid_native(s_fb, now);
   return;
 #endif
-  if (!pcvid_render(back, s_fb, hal_millis())) return;
-  int y, h;
-  pcvid_span(&y, &h);
-  hal_video_submit(y, h);
+  pcvid_disk_leds_begin(hal_millis());
+  if (pcvid_render(back, s_fb, hal_millis())) {
+    int y, h;
+    pcvid_span(&y, &h);
+    pcvid_disk_leds_overlay(back);          // in the frame itself, so the push never covers it
+    hal_video_submit(y, h);
+  }
+  pcvid_disk_leds_end();
 }
 
 // A line of text in the bottom strip, under the picture (where the FPS meter goes), for 2 s;

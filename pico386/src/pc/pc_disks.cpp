@@ -602,7 +602,7 @@ int pcdisk_choose(int drive, const std::string &current, const char *note, std::
       o.startDir = start.c_str();
       if (!browseRom(kPC386, out, &o)) continue;
       // C: and the other images are open while the PC runs; that folder must not be shared too
-      if (out == sdPath("pico-386")) {
+      if (out == dataPath("")) {
         ui::message("Not this folder", "It holds the PC's own disks", 1800);
         continue;
       }
@@ -714,14 +714,14 @@ void pcdisk_create_menu() {
     std::string spare;
     for (int i = 1; i < 100; i++) {
       spare = "disk" + std::to_string(i) + ".img";
-      if (fileSize(sdPath(("pico-386/" + spare).c_str())) < 0) break;
+      if (fileSize(dataPath(spare)) < 0) break;
     }
     std::string names[3] = { "c.img", spare, "" };
     const char *const subs[2] = { "C: of the PC (when its .ini is new)", "A spare disk, to mount as C: or D:" };
     std::string vals[2], subText[2];
     ui::Item nitems[3];
     for (int i = 0; i < 2; i++) {
-      const bool exists = fileSize(sdPath(("pico-386/" + names[i]).c_str())) >= 0;
+      const bool exists = fileSize(dataPath(names[i])) >= 0;
       vals[i] = exists ? "replace" : "new";
       subText[i] = subs[i];
       nitems[i] = { names[i].c_str(), vals[i].c_str(), ui::ICON_SAVE, subText[i].c_str() };
@@ -729,9 +729,10 @@ void pcdisk_create_menu() {
     nitems[2] = { "Type a name", nullptr, ui::ICON_SAVE, "A name of your own (.img is added)" };
     ui::Screen nscr;
     nscr.title = "Create a hard disk";
-    nscr.subtitle = "2. File in /pico-386";
+    const std::string fileIn = "2. File in /" + dataRel("");
+    nscr.subtitle = fileIn.c_str();
     nscr.hints = "Enter|Create;Esc|Back";
-    int nameSel = fileSize(sdPath("pico-386/c.img")) < 0 ? 0 : 1;
+    int nameSel = fileSize(dataPath("c.img")) < 0 ? 0 : 1;
     const uint8_t nk = ui::list(nscr, nitems, 3, &nameSel);
     if (nk != KEY_ENTER) continue;
     if (nameSel == 2) {
@@ -748,12 +749,12 @@ void pcdisk_create_menu() {
       names[2] = nm + ".img";
     }
 
-    const std::string path = sdPath(("pico-386/" + names[nameSel]).c_str());
+    const std::string path = dataPath(names[nameSel]);
     if (fileSize(path) >= 0 &&
         !confirm(("Replace " + names[nameSel] + "?").c_str(), "Every file on that disk is lost"))
       continue;
 
-    makeDirs(sdPath("pico-386"));
+    makeDirs(dataPath(""));
     const std::string what = names[nameSel] + ", " + kSizes[sizeSel].label;
     ui::message("Creating", (what + "... please wait").c_str());
     s_extendLabel = what.c_str();

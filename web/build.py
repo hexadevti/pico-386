@@ -28,10 +28,10 @@ EXE = ".exe" if os.name == "nt" else ""
 EMCC = os.path.join(EMSDK, "upstream", "emscripten", "emcc" + EXE)
 EMXX = os.path.join(EMSDK, "upstream", "emscripten", "em++" + EXE)
 
-# Seeded into a new visitor's /sdcard/pico-386 (only where missing): the BIOS and the free FreeDOS
-# disk the repo ships. Big files go gzipped (Cloudflare serves at most 25 MiB a file); the page
+# Seeded into a new visitor's /sdcard/pico-386 (only where missing): the free FreeDOS disk the repo
+# ships (the BIOS is built in). Big files go gzipped (Cloudflare serves at most 25 MiB a file); the page
 # inflates them with DecompressionStream.
-SEED = ["roms/bios.bin", "roms/vgabios.bin", "disks/freedos-hdd-32mb.img"]
+SEED = ["disks/freedos-hdd-32mb.img"]
 
 
 def sources():
