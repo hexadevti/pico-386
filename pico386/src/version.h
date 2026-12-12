@@ -4,7 +4,7 @@
 #pragma once
 
 #ifndef PICO386_VERSION
-#define PICO386_VERSION 0.4.1
+#define PICO386_VERSION 0.4.2
 #endif
 
 #define PICO386_STR2(x) #x

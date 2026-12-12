@@ -122,6 +122,27 @@ uint8_t *pm_vram_hi(uint32_t byte, int write) {
   return (uint8_t *)s_vhiLine + (off & (VHI_LINE - 1));
 }
 
+// For the display, which runs on the other core while the guest goes on writing: the PSRAM's
+// copy, then the cached line over it if it holds newer bytes. The line can change hands during the
+// read, so the read is repeated until it did not (its write-back would otherwise be missed).
+void pm_vram_hi_copy(uint32_t byte, uint8_t *dst, uint32_t n) {
+  if (!s_vhiBase || byte < PM_VRAM_BYTES || byte >= PM_VRAM_FULL || n > PM_VRAM_FULL - byte) {
+    memset(dst, 0, n);
+    return;
+  }
+  const uint32_t off = byte - PM_VRAM_BYTES;
+  uint32_t tag;
+  for (int tries = 0; tries < 3; tries++) {
+    tag = s_vhiTag;
+    hal_psram_read(s_vhiBase + off, dst, n);
+    if (tag == s_vhiTag) break;
+  }
+  if (!s_vhiDirty || tag == 0xffffffffu) return;
+  const uint32_t a = tag > off ? tag : off;
+  const uint32_t b = tag + VHI_LINE < off + n ? tag + VHI_LINE : off + n;
+  if (a < b) memcpy(dst + (a - off), (const uint8_t *)s_vhiLine + (a - tag), b - a);
+}
+
 uint32_t pm_faults(void)     { return s_faults; }
 uint32_t pm_writebacks(void) { return s_writebacks; }
 

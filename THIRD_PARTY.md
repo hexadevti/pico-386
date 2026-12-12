@@ -345,7 +345,14 @@ not memory-mapped, and is paged through 1 KB SRAM frames (`pc_pagemem.c`, ours).
   - VRAM above the SRAM's 160 KB, up to 256 KB, is read and written through `pm_vram_hi`
     (PSRAM, one cached 256-byte line) in the latched and odd/even paths. Upstream dropped those
     writes and read 0xff, which garbled Windows 3.0: its VGA driver keeps bitmaps above 40 KB
-    per plane. The screen still shows only the first 160 KB. (2026-11-13)
+    per plane. (2026-11-13)
+  - The display reads that VRAM too (2026-12-12): in `vga_graphic_refresh`, a line that reaches
+    past the SRAM's 160 KB is copied to `pico_hibuf` (`pico_hi_line`: the lower part from SRAM,
+    the rest from PSRAM through `pm_vram_hi_copy`, wrapping at 256 KB) and decoded from there.
+    Until then it was read in place, past the end of VRAM, which is the pager's frames:
+    Wolfenstein 3D's third page (32768 bytes per plane) showed noise from line 102 down (a
+    user's report). Not for VBE modes or lines over 400 bytes. The draw job runs on the other
+    core, so the RP2350's `hal_psram_*` calls now take a lock.
   - `vga_set_line_window()` (new, 2026-11-18): a window of lines and columns for the zoom
     (Ctrl+Caps Lock, 1:1 crop that follows the mouse). Lines outside it skip the decode and the
     sink; the 16-colour fast path decodes only from the window's first column (rounded down

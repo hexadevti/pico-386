@@ -1029,6 +1029,36 @@ static const uint32_t pico_spread[256] = {
 };
 #endif
 
+#ifdef PICO386_LOWMEM
+/* pico-386: a display line's bytes when they reach past the SRAM's VRAM (vga_ram_size): the n
+   bytes at VRAM offset addr, the part above from the PSRAM (pm_vram_hi's store). The VGA's
+   address wraps at 256 KB. Static, not on the draw job's 4 KB stack: 400 bytes cover 800 planar
+   dots and mode X's 360. */
+static uint32_t pico_hibuf[100];
+
+static void pico_hi_line(VGAState *s, uint32_t addr, uint8_t *buf, uint32_t n)
+{
+    while (n) {
+        uint32_t k;
+        addr &= PM_VRAM_FULL - 1;
+        if (addr < (uint32_t)s->vga_ram_size) {
+            k = (uint32_t)s->vga_ram_size - addr;
+            if (k > n)
+                k = n;
+            memcpy(buf, s->vga_ram + addr, k);
+        } else {
+            k = PM_VRAM_FULL - addr;
+            if (k > n)
+                k = n;
+            pm_vram_hi_copy(addr, buf, k);
+        }
+        addr += k;
+        buf += k;
+        n -= k;
+    }
+}
+#endif
+
 static void vga_graphic_refresh(VGAState *s,
                                 SimpleFBDrawFunc *redraw_func, void *opaque,
                                 int full_update)
@@ -1258,6 +1288,21 @@ static void vga_graphic_refresh(VGAState *s,
 #endif
         if (!pico_w)
             pico_xe = 0; /* not drawn at all (the dirty lines, the window) */
+#ifdef PICO386_LOWMEM
+        /* pico-386: a line that reaches past the SRAM's VRAM is copied out, its upper part from
+           the PSRAM; read in place it showed the pager's frames (mode X's third page). */
+        uint8_t *vram = s->vga_ram; /* shadows the function's: this line's bytes */
+        if (pico_xe > 0 && !vbe_enabled(s)) {
+            uint32_t x1e = (uint32_t)(pico_xe - 1) / xdiv;
+            uint32_t need = shift_control >= 2 ? x1e + 1 : 4 * (x1e >> 3) + 4;
+            need = (need + 3) & ~3u;
+            if (addr + need > (uint32_t)s->vga_ram_size && need <= sizeof(pico_hibuf)) {
+                pico_hi_line(s, addr, (uint8_t *)pico_hibuf, need);
+                vram = (uint8_t *)pico_hibuf;
+                addr = 0;
+            }
+        }
+#endif
         if (pico_fast && pico_w) {
 #ifdef T386_PAGED
             uint16_t *d = (uint16_t *)fb_dev->fb_data + pico_fx0;

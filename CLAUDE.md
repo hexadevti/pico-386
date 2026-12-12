@@ -197,8 +197,20 @@ started from on 2026-10-18, and **emu16** and **emu8**.
       (mode 12h needs 150 KB) and `pm_map` went from pointers to 2-byte frame numbers.
       The other 96 KB (2026-11-13) are in PSRAM below the park area (`pm_vram_hi`, one 256-byte
       line cached), for planar reads and writes only. Windows 3.0's VGA driver keeps bitmaps there
-      and was garbled without it (Win 3.1's isn't). The screen shows only the first 160 KB, so
-      page flips above 40 KB per plane still show the wrong page. Fixed on `build-lowmem` with
+      and was garbled without it (Win 3.1's isn't). The screen showed only the first 160 KB, so
+      Wolfenstein 3D (mode X, third page at 32768 per plane) had noise from line 102 down (a
+      user's report, 2026-12-12). Now the display copies such lines from PSRAM
+      (`pm_vram_hi_copy`, THIRD_PARTY.md), and `hal_psram_*` on the RP2350 takes a lock, since the
+      draw job runs on the other core. Test: `mx3.ini` (`disks/tests/mx3.img`, a boot sector that
+      shows page 3): `build-lowmem`'s shot matches `build`'s. Wolfenstein itself (`wolf.ini`, local:
+      C: = MS-DOS 5.0, D: = `games/wolf3d.zip`; `d:`, `wolf3d`, Enter x3, `n`, Enter x3) gave ten
+      clean in-game shots on `build-lowmem`, and its gameplay demo is clean on the user's PicoCalc
+      simulator (`C:\Users\lucia\repos\picocalcemu`, headless `packages/board/scripts/run.ts`; its
+      `--type` presses and releases a key at once, so Wolf's menus miss arrows: hold them). Not yet
+      tested on the device. `m12.ini` needs about
+      60 s on `build-lowmem` before a shot (it draws through the BIOS). WolfensteinCGA's `tandy`
+      option (`wolfc.ini`) sets BIOS mode 8, a Tandy/PCjr mode a VGA does not have, so it is
+      garbled on any VGA; not a bug here. Windows 3.0 was fixed on `build-lowmem` with
       `ms5.ini` (MS-DOS 5.0 + Windows 3.0 on `msdos5-hdd-32mb.img`). Works on the device.
     - **Branch `fast-cpu` (2026-11-13/14):** CheckIt **6.72x** (2310 Dhrystones), from the inline
       ifetch through the code's frame, the real-mode `translate` exit and a hot/cold split of

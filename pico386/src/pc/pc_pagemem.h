@@ -36,8 +36,9 @@
 // The VGA's memory, at the start of the arena. 160 KB, not a real VGA's 256: mode 12h needs
 // 150 KB (4 planes of 0x9600), and the 96 KB saved holds the interpreter in SRAM. The rest, up to
 // PM_VRAM_FULL, lives in PSRAM (pm_vram_hi): the guest can store and read it (Windows 3.0's VGA
-// driver keeps bitmaps there), but the screen never shows it, so smooth scrolling and mode X
-// page flips above 40 KB per plane still show the wrong page.
+// driver keeps bitmaps there), and the display copies the lines it shows from there
+// (pm_vram_hi_copy): Wolfenstein 3D's third page starts at 32 KB per plane and showed the pager's
+// frames from line 102 down until 2026-12-12.
 #define PM_VRAM_BYTES (160u * 1024)
 #define PM_VRAM_FULL  (256u * 1024)
 // In chain-4 mode 13h the VGA reaches only VRAM's first 64 KB, so the 96 KB above it are lent to
@@ -87,6 +88,8 @@ void     pm_vram_hi_init(uint32_t psram);
 // VRAM byte `byte` (PM_VRAM_BYTES or above) in a cached line, which it marks dirty when write is
 // set; valid until the next call. NULL past PM_VRAM_FULL. Callers stay inside one aligned dword.
 uint8_t *pm_vram_hi(uint32_t byte, int write);
+// n bytes of it from `byte` on, copied out for the display (any core); zeros where there is none.
+void     pm_vram_hi_copy(uint32_t byte, uint8_t *dst, uint32_t n);
 uint8_t *pm_fault(uint32_t page, int write);          // the frame, mapped; NULL past the RAM
 uint8_t  pm_slow_read8(uint32_t a);
 uint16_t pm_slow_read16(uint32_t a);

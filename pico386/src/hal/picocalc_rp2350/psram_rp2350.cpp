@@ -491,7 +491,16 @@ extern "C" size_t hal_psram_size(void) { return s_size; }
 // words at a time, and a write reads the words it only partly covers first.
 static uint32_t s_bounce[16];
 
-extern "C" void hal_psram_read(uint32_t a, void *dst, size_t n) {
+// One caller at a time: the draw job on the other core copies the display lines kept in the PSRAM
+// (pm_vram_hi_copy) while the pager works here. Held for one call, a page at most, so the other
+// side just spins; an uncontended take is a few cycles against a fault's hundreds of microseconds.
+static volatile bool s_held = false;
+struct PsLock {
+  PsLock()  { while (__atomic_test_and_set(&s_held, __ATOMIC_ACQUIRE)) {} }
+  ~PsLock() { __atomic_clear(&s_held, __ATOMIC_RELEASE); }
+};
+
+static void psRead(uint32_t a, void *dst, size_t n) {
   if (!s_size || a + n > s_size) { hal_log("psram: bad read %lx+%u", (unsigned long)a, (unsigned)n); return; }
   if (s_qmi) { qIdle(); memcpy(dst, s_qmi + a, n); return; }
   if (!((a | n | (uintptr_t)dst) & 3)) { rawRead(a, (uint8_t *)dst, n); return; }
@@ -504,7 +513,7 @@ extern "C" void hal_psram_read(uint32_t a, void *dst, size_t n) {
   }
 }
 
-extern "C" void hal_psram_write(uint32_t a, const void *src, size_t n) {
+static void psWrite(uint32_t a, const void *src, size_t n) {
   if (!s_size || a + n > s_size) { hal_log("psram: bad write %lx+%u", (unsigned long)a, (unsigned)n); return; }
   if (s_qmi) { qIdle(); memcpy(s_qmi + a, src, n); return; }
   if (!((a | n | (uintptr_t)src) & 3)) { rawWrite(a, (const uint8_t *)src, n); return; }
@@ -519,10 +528,21 @@ extern "C" void hal_psram_write(uint32_t a, const void *src, size_t n) {
   }
 }
 
+extern "C" void hal_psram_read(uint32_t a, void *dst, size_t n) {
+  PsLock lock;
+  psRead(a, dst, n);
+}
+
+extern "C" void hal_psram_write(uint32_t a, const void *src, size_t n) {
+  PsLock lock;
+  psWrite(a, src, n);
+}
+
 extern "C" void hal_psram_swap(uint32_t wr, uint32_t rd, void *buf, size_t n) {
+  PsLock lock;
   if (!s_size || wr + n > s_size || ((wr | n | (uintptr_t)buf) & 3)) {
-    hal_psram_write(wr, buf, n);
-    if (rd != HAL_PSRAM_NONE) hal_psram_read(rd, buf, n);
+    psWrite(wr, buf, n);
+    if (rd != HAL_PSRAM_NONE) psRead(rd, buf, n);
     return;
   }
   // The page goes out from a copy, after the read, so the guest runs on while the DMA writes it.
@@ -530,7 +550,7 @@ extern "C" void hal_psram_swap(uint32_t wr, uint32_t rd, void *buf, size_t n) {
     qIdle();
     if (n > sizeof s_qbuf || (rd != HAL_PSRAM_NONE && rd + n > s_size)) {
       memcpy(s_qmi + wr, buf, n);
-      if (rd != HAL_PSRAM_NONE) hal_psram_read(rd, buf, n);
+      if (rd != HAL_PSRAM_NONE) psRead(rd, buf, n);
       return;
     }
     memcpy(s_qbuf, buf, n);
@@ -541,7 +561,7 @@ extern "C" void hal_psram_swap(uint32_t wr, uint32_t rd, void *buf, size_t n) {
   txIdle();
   const uint32_t words = streamBuild(wr, (const uint8_t *)buf, (uint32_t)n);
   if (!words) rawWrite(wr, (const uint8_t *)buf, n);
-  if (rd != HAL_PSRAM_NONE) hal_psram_read(rd, buf, n);  // buf is free: the stream has a copy
+  if (rd != HAL_PSRAM_NONE) psRead(rd, buf, n);  // buf is free: the stream has a copy
   if (words) {
     dma_channel_transfer_from_buffer_now(s_dmaTx, s_stream, words);
     s_txBusy = true;
