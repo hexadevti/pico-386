@@ -71,8 +71,9 @@
       //                 the core voltage (system_rp2350.cpp applyTune). arduino-pico's freq=300 set it in
       //                 main() at 1.10 V, which froze a Pico LiPo 2 before its first log line.
       // The -I puts src/hal/picocalc_rp2350/include first, for its <dirent.h>; the C files get
-      // the board flag too. Output goes to build-rp2350/pico386.ino.uf2.
-      "label": "RP2350: Build",
+      // the board flag too. arduino-cli writes build-rp2350/pico386.ino.uf2 (the upload below needs
+      // that name); "RP2350: Build" copies it to pico386-rp2350.uf2, the release's name.
+      "label": "RP2350: Compile",
       "type": "shell",
       "command": "arduino-cli",
       "args": [
@@ -90,6 +91,22 @@
       "group": "build",
       "problemMatcher": ["$gcc"],
       "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      // The firmware under the name the release and PicoMultiLoader's app.ini use.
+      "label": "RP2350: Build",
+      "type": "process",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-Command",
+        "Copy-Item -Force '${workspaceFolder}/build-rp2350/pico386.ino.uf2' '${workspaceFolder}/build-rp2350/pico386-rp2350.uf2'"
+      ],
+      "dependsOn": "RP2350: Compile",
+      "dependsOrder": "sequence",
+      "group": "build",
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "shared" }
     },
     {
       "label": "RP2350: Build & Upload",

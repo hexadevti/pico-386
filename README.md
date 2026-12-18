@@ -384,7 +384,7 @@ same Arduino-ESP32 3.x install as emu8, emu16 and pico-amiga (`~/.emu6502-p4`).
 
 **RP2350.** Run the task **RP2350: Build** or **RP2350: Build & Upload** (COM7). It uses
 [arduino-pico](https://github.com/earlephilhower/arduino-pico) 6.1.1 from the default
-arduino-cli folder, with FreeRTOS at 150 MHz (raised to 300 MHz at start), and writes `build-rp2350/pico386.ino.uf2`.
+arduino-cli folder, with FreeRTOS at 150 MHz (raised to 300 MHz at start), and writes `build-rp2350/pico386-rp2350.uf2`.
 
 **A release.** `tools/pml-app/package.ps1 -Version X.Y.Z` builds both firmwares and writes
 `build-pml/pico-386/` and the PicoMultiLoader zip. The zip also carries the SD card's data: every

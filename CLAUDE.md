@@ -284,9 +284,9 @@ started from on 2026-10-18, and **emu16** and **emu8**.
       Result: 1 dry buffer in 80 s of Prince's intro and first level (it was 5-6 every 2 s).
     - **Driving the device yourself (2026-11-02, the user asked for it).** The PicoCalc stays on COM6,
       with PicoMultiLoader on Wi-Fi at 192.168.0.70. Nothing here needs the user's hands:
-      - `python -I tools/deploy-rp2350.py` sends `@uf2menu`, uploads `build-rp2350/pico386.ino.uf2`
-        through the loader's web API to `/pico-386/pico386.ino.uf2` (the old one becomes
-        `pico386.prev.uf2`) and flashes it. Boot takes about 20 s.
+      - `python -I tools/deploy-rp2350.py` sends `@uf2menu`, uploads `build-rp2350/pico386-rp2350.uf2`
+        through the loader's web API to `/pico-386/pico386-rp2350.uf2`, the app.ini's binary (the old
+        one becomes `pico386-rp2350.prev.uf2`) and flashes it. Boot takes about 20 s.
       - `python -I tools/remote.py keys "enter,w800,shot"` types a PC_KEYS script (`keyscript.cpp`,
         shared with the desktop's `PC_KEYS`); each `shot` saves `sdcard/rshotN.png` (`--out`).
         `remote.py shot x.png` takes one shot, and `remote.py log 10` prints the log.
@@ -758,7 +758,8 @@ arduino-cli compile --fqbn esp32:esp32:esp32p4:PSRAM=enabled,FlashSize=16M,ChipV
 **RP2350.** Use the VS Code task **RP2350: Build** / **RP2350: Build & Upload** (COM7). They use
 arduino-pico 6.1.1 from the default arduino-cli data dir, with `arch=arm,os=freertos,freq=150` (hal_init
 raises it to 300 MHz at 1.20 V, see `rp2350.ini` above), and
-write `build-rp2350/pico386.ino.uf2`. The board flag and the `include/` path must reach both the C
+write `build-rp2350/pico386-rp2350.uf2` (the user asked, 2026-12-18: every RP2350 build has that
+name; the task copies arduino-cli's `pico386.ino.uf2`, which the upload task still uses). The board flag and the `include/` path must reach both the C
 and the C++ flags.
 
 **PicoMultiLoader app** (2026-10-27). `tools/pml-app/` holds `app.ini`, `icon.bmp` and
