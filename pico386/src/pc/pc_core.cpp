@@ -41,6 +41,7 @@ uint16_t *s_fb;
 bool s_running;
 char s_error[200];
 uint32_t s_nextUs, s_lastAudioUs, s_lastAudioWait;
+bool s_menuShown;                              // the in-game menu was open: the panel needs a whole picture
 void audioHook(int written);
 uint32_t s_speedT0, s_speedI0;     // the guest-speed meter's last sample
 uint32_t s_mixUs, s_lowQueueUs = ~0u, s_heartGapUs;   // the RP2350 heartbeat's (pc_audioStats)
@@ -310,7 +311,13 @@ void pc_runFrame(bool draw) {
   if ((int32_t)(now - s_nextUs) > 100000) {
     t386_clock_skip(now - s_nextUs);
     now = s_nextUs;
-    hal_job_wait();                            // the menu drew over the panel: a whole picture again
+  }
+  // The menu drew over the panel: a whole picture again. Only then: a frame can also be late from
+  // slow work (SD writes, page faults on the RP2350), and there the reset blanked the panel before
+  // the redraw, so an install flickered (a user's report on a Pico 2 W, 2026-12-18).
+  if (s_menuShown) {
+    s_menuShown = false;
+    hal_job_wait();
     pcvid_reset();
   }
   s_nextUs += kFrameUs;
@@ -428,6 +435,7 @@ enum { ROW_SNAP_LOAD, ROW_SNAP_SAVE, ROW_DISKS, ROW_MOUSE, ROW_LEFT, ROW_RIGHT, 
        ROW_COUNT };
 
 int pc_menuItems(CoreMenuItem *out, int max) {
+  s_menuShown = true;                          // the menu is on the panel: redraw after it
   if (max < ROW_COUNT) return 0;
   out[ROW_SNAP_LOAD] = { "Load snapshot", nullptr, false, ui::ICON_LOAD };
   out[ROW_SNAP_SAVE] = { "Save snapshot", nullptr, false, ui::ICON_SAVE };

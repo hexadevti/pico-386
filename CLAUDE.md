@@ -431,6 +431,10 @@ started from on 2026-10-18, and **emu16** and **emu8**.
   - The guest's clock (`get_uticks`) is wall time minus the time the machine was stopped
     (`t386_clock_skip`, when a frame starts more than 100 ms late). Without that, after the menu
     the PIT fired every missed tick at once and Windows 3.1 setup crashed at the disk 3 swap.
+    The whole-picture redraw after the menu (`pcvid_reset`) runs only when the menu was shown
+    (`s_menuShown`, set in `pc_menuItems`), not on every late frame (v0.4.3, 2026-12-18): on the
+    RP2350 it fills the panel black first, and installs (SD writes, page faults) flickered on a
+    user's Pico 2 W and in picocalc-emu. Not seen on the user's own Pico 2 before or after.
   - Each frame emulates until the next 1/60 s of wall clock, mixes the audio for the real time that
     passed, and draws only if `hal_video_ready()`.
   - When it is slower than real time, the guest just sees a slower CPU.
